@@ -24,7 +24,7 @@ Also: raw disk images, safe eject, light and dark themes, English and Turkish.
 
 ## Use
 
-1. Run `MacWinDiskBridge.exe` and accept the administrator prompt. Windows requires it for reading disks directly.
+1. Download `MacWinDiskBridge.exe` from [Releases](https://github.com/ruacoronal/mac-win-disk-bridge/releases), run it and accept the administrator prompt. Windows requires it for reading disks directly.
 2. A connected Mac disk opens by itself, read-only.
 3. Select files and choose **Copy selected**, or choose **Mount as drive**.
 

@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, on-disk writing is considered experimental.
 
-## 0.6.0 - unreleased
+## 0.6.0 (beta) - 2026-12-22
 
 ### Added
 - APFS volumes, read-only: clones, sparse files, hard links, zlib-compressed files.

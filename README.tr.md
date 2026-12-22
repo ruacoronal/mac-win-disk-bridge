@@ -24,7 +24,7 @@ Ayrıca: ham disk imajları, güvenle çıkarma, açık ve koyu tema, Türkçe v
 
 ## Kullanım
 
-1. `MacWinDiskBridge.exe` dosyasını çalıştırıp yönetici iznini onaylayın. Windows, diski doğrudan okumak için bunu ister.
+1. `MacWinDiskBridge.exe` dosyasını [Releases](https://github.com/ruacoronal/mac-win-disk-bridge/releases) sayfasından indirip çalıştırın ve yönetici iznini onaylayın. Windows, diski doğrudan okumak için bunu ister.
 2. Takılı Mac diski kendiliğinden ve salt okunur açılır.
 3. Dosyaları seçip **Seçilenleri kopyala**'ya veya **Sürücü olarak bağla**'ya basın.
 
