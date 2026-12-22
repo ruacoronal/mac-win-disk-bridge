@@ -124,7 +124,8 @@ static class UiTests
         // Windows Server (CI) has no WebClient service, so drive letters cannot be tested there.
         surucuVar = System.ServiceProcess.ServiceController.GetServices().Any(s => s.ServiceName == "WebClient");
 
-        w = new Pencere(a[0]) { WindowStartupLocation = WindowStartupLocation.Manual, Left = 40, Top = 40 };
+        w = new Pencere(a[0]) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0,
+            ShowActivated = false, ShowInTaskbar = false };     // off-screen: does not disturb whoever is at the PC
         kok = (FrameworkElement)w.Content;
         w.Loaded += async (s, e) =>
         {
@@ -195,6 +196,7 @@ static class UiTests
         await Cagir("Denetle");
         T("APFS check", kutular.Last().StartsWith("Disk yapısı sağlam"));
         if (!surucuVar) return;
+        int soru = kutular.Count;
         await Bas("Surucu");
         string d = harf() + ":\\";
         T("APFS as drive " + d, gezgin() == harf() && File.ReadAllBytes(d + "Belgeler\\büyük.bin").SequenceEqual(File.ReadAllBytes(kopya)));
@@ -203,6 +205,7 @@ static class UiTests
         T("write to APFS drive is refused", red);
         await Bas("Surucu");
         T("unmount", !Directory.Exists(d));
+        T("mounting and unmounting ask nothing", kutular.Count == soru);
     }
 
     static async Task Hfs(string inen, Action<string> ad, Action<bool> cevap, Func<char> harf)

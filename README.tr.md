@@ -31,7 +31,7 @@ Ayrıca: ham disk imajları, güvenle çıkarma, açık ve koyu tema, Türkçe v
 - **`MacWinDiskBridge.exe`**: kurulumsuz sürüm. İstediğiniz yerden çalıştırın, bilgisayara bir şey kurmaz.
 
 Program kaldırılınca ayarlarınız ve yarım kalmış disk yazmalarının kurtarma kayıtları `%LOCALAPPDATA%\MacWinDiskBridge`
-klasöründe kalır. Sürücü harfi için 4 GB sınırını kabul ettiyseniz o Windows ayarı da değişmez.
+klasöründe kalır.
 
 ## Kullanım
 
@@ -54,9 +54,12 @@ hesabıyla yeniden açın**; yarım kalan işlem kurtarma kaydından tamamlanır
 ### Sürücü harfi
 
 Ek sürücü kurulmaz. Harfi Windows'un WebClient hizmeti, programın içindeki ve yalnızca aynı bilgisayardan bağlantı
-kabul eden bir sunucuya bağlar. Sürücüyü kullanırken programı açık tutun. Windows bu tür sürücülerde 50 MB'tan büyük
-dosyaları açmaz; program, sistem genelindeki bu sınırı 4 GB'a çıkarmadan önce sorar. Daha büyük dosyaları programın
-kendi penceresinden kopyalayın.
+kabul eden bir sunucuya bağlar. Sürücüyü kullanırken programı açık tutun. Boş harfi program seçer; başka bir harf için
+*Diğer işlemler > Başka harfle bağla* komutunu kullanın.
+
+Windows bu tür sürücülerde 50 MB'tan büyük dosyaları açmaz. Program, sürücü bağlıyken sistem genelindeki bu sınırı
+4 GB'a çıkarır, ayırınca eski değeri yerine koyar. Bunun için WebClient hizmeti yeniden başlatılır; başka bir WebDAV
+sürücünüz bağlıysa bu adım atlanır. Daha büyük dosyaları programın kendi penceresinden kopyalayın.
 
 ## Sınırlar
 

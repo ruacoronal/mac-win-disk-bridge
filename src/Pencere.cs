@@ -25,7 +25,7 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct(MacWinDiskBridge.Uygulama.Ad)]
 [assembly: AssemblyInformationalVersion(MacWinDiskBridge.Uygulama.Surum)]
 [assembly: AssemblyDescription("Mac (HFS+, APFS) disk access for Windows")]
-[assembly: AssemblyVersion("0.6.0.0")]
+[assembly: AssemblyVersion("0.6.1.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MacWinDiskBridge
@@ -35,6 +35,7 @@ namespace MacWinDiskBridge
         [STAThread]
         static void Main(string[] arg)
         {
+            SurucuHarfi.SinirGeriAl();      // önceki oturum beklenmedik biçimde kapandıysa
             var u = new Application();
             u.DispatcherUnhandledException += (s, e) =>
             {
@@ -57,8 +58,8 @@ namespace MacWinDiskBridge
         public static Func<List<DiskBilgisi>> DiskKancasi;          // ekran görüntüleri için kurgusal diskler
         public static Action<char> GezginAc = h =>
         {
-            try { System.Diagnostics.Process.Start("explorer.exe", h + ":\\"); }
-            catch (Exception) { }
+            try { SurucuHarfi.GezginAc(h); }
+            catch (DiskHatasi) { }      // sürücü yine de bağlıdır
         };
 
         readonly FrameworkElement kok;
@@ -92,7 +93,6 @@ namespace MacWinDiskBridge
         DavSunucu sunucu;
         char harf;
         int gorulenDegisim, sonDegisim;
-        bool sinirSoruldu;
         CancellationTokenSource onizlemeIptal;
         int onizlemeNo;
 
@@ -424,8 +424,8 @@ namespace MacWinDiskBridge
             if (k.Birim != null && !Mesgul) { await Git(KokKonumu(k.Birim), true); return; }
             if (k.Disk != null && !Mesgul && k.Disk.No != acikDisk)
             {
-                if (sunucu != null) await Bildir(Dil.C("Başka disk açmak için önce sürücüyü ayırın."), false);
-                else { await DiskAc(k.Disk.No); return; }
+                int no = k.Disk.No;
+                if (await Ayir()) { await DiskAc(no); return; }
             }
             KenariYaz();
         }
@@ -926,6 +926,8 @@ namespace MacWinDiskBridge
             var m = new ContextMenu();
             var d = diskListesi.FirstOrDefault(x => x.No == acikDisk);
             MenuEkle(m, "\uE73E", Dil.C("Diski denetle"), yer != null && !YazmaAcik, Denetle);
+            if (sunucu != null) MenuEkle(m, "\uE8B7", Dil.C("Sürücüyü Gezgin'de aç"), true, GezgindeAc);
+            else MenuEkle(m, "\uEDA2", Dil.C("Başka harfle bağla…"), surucu.IsEnabled, HarfleBagla);
             MenuEkle(m, "\uF847", Dil.C("Güvenle çıkar"), kaynak != null && d != null && d.Usb, Cikar);
             MenuEkle(m, "\uE8E5", Dil.C("Disk imajı aç…"), sunucu == null, ImajSec);
             bool dogrula = Ayarlar.Acik("verify", true);
@@ -1165,12 +1167,11 @@ namespace MacWinDiskBridge
                 DugmeleriAyarla();
                 return;
             }
-            if (!await Onayla(Dil.C("Yazma açılsın mı?"),
-                Dil.C("Yazma açılırsa Mac diskindeki dosyaları ekleyebilir, adlandırabilir ve silebilirsiniz.") +
-                "\n\n" + Dil.C("Bu özellik yenidir ve henüz gerçek bir Mac'te doğrulanmadı. Diskteki önemli " +
+            if (!Ayarlar.Acik("write_accepted", false) && !await Onayla(Dil.C("Yazma açılsın mı?"),
+                Dil.C("Bu özellik yenidir ve henüz gerçek bir Mac'te doğrulanmadı. Diskteki önemli " +
                     "dosyaların başka yerde yedeği yoksa devam etmeyin.") +
-                "\n\n" + Dil.C("Önce diskin yapısı denetlenecek; büyük disklerde birkaç dakika sürebilir."),
-                Dil.C("Yazmayı aç"))) return;
+                "\n\n" + Dil.C("Bu uyarı bir kez gösterilir."), Dil.C("Yazmayı aç"))) return;
+            Ayarlar.Yaz("write_accepted", true);
             var birim = (HfsPlus)yer.B;
             HfsYazici y = null;
             string son = Dil.C("Disk denetleniyor…");
@@ -1281,7 +1282,6 @@ namespace MacWinDiskBridge
 
         Task<char> HarfSec(List<char> harfler)
         {
-            if (HarfKancasi != null) return Task.FromResult(HarfKancasi(harfler));
             var s = new TaskCompletionSource<char>();
             var m = new ContextMenu();
             foreach (char h in harfler)
@@ -1295,43 +1295,56 @@ namespace MacWinDiskBridge
             return s.Task;
         }
 
-        async Task Bagla()
+        /// <summary>Tek tıkla bağlar: boş harfi kendisi seçer ve Gezgin'i açar.</summary>
+        Task Bagla() { return Bagla('\0'); }
+
+        async Task Bagla(char istenen)
         {
-            if (Mesgul || yer == null) return;
+            if (Mesgul || yer == null || sunucu != null) return;
             var birim = yer.B;
-            char h = await HarfSec(SurucuHarfi.BosHarfler());
-            if (h == '\0' || Mesgul || kaynak == null || sunucu != null) return;
-            bool genislet = false, yonetici = SurucuHarfi.YoneticiMi();
-            if (yonetici && !sinirSoruldu && SurucuHarfi.SinirDar)
-            {
-                sinirSoruldu = true;
-                genislet = await Onayla(Dil.C("Büyük dosyalar için Windows ayarı değiştirilsin mi?"),
-                    Dil.C("Windows bu tür sürücülerde 50 MB'tan büyük dosyaları açmaz. Sınır 4 GB'a çıkarılsın mı?") +
-                    "\n\n" + Dil.C("Bu, Windows'un WebClient ayarını kalıcı olarak değiştirir ve açık WebDAV bağlantılarını keser. " +
-                        "İptal derseniz sürücü 50 MB sınırıyla bağlanır."), Dil.C("Ayarı değiştir"));
-            }
             DavSunucu yeni = null;
+            char h = '\0';
             var mesaj = await Yurut(Dil.C("Sürücü bağlanıyor…"), t =>
             {
-                if (genislet) SurucuHarfi.SinirGenislet();
-                if (yonetici) SurucuHarfi.HizmetiBaslat();
+                var acik = SurucuHarfi.Baglantilar();
+                SurucuHarfi.OluleriKaldir(acik);
+                SurucuHarfi.SinirGenislet(acik);
+                if (SurucuHarfi.YoneticiMi()) SurucuHarfi.HizmetiBaslat();
+                var harfler = SurucuHarfi.BosHarfler(acik);
+                if (HarfKancasi != null) istenen = HarfKancasi(harfler);
+                if (istenen != '\0') harfler = new List<char> { istenen };
                 yeni = new DavSunucu(birim, () =>
                 {
                     var y = yazici;
                     return y != null && y.Birim == birim ? y : null;
                 });
-                try { SurucuHarfi.Bagla(h, yeni.Unc); }
-                catch { yeni.Dispose(); throw; }
+                try { h = SurucuHarfi.Bagla(harfler, yeni.Unc); }
+                catch { yeni.Dispose(); SurucuHarfi.SinirGeriAl(); throw; }
             }, null);
             if (mesaj != null) { await Bildir(mesaj, true); return; }
             sunucu = yeni;
             harf = h;
+            Ayarlar.Yaz("drive", h.ToString());
             gorulenDegisim = sonDegisim = 0;
             sunucu.Hata += m => Dispatcher.BeginInvoke(new Action(() => YazmaHatasi(m)));
             baglantiSaati.Start();
             DugmeleriAyarla();
             if (kapanacak) { Close(); return; }
             GezginAc(h);
+        }
+
+        async Task HarfleBagla()
+        {
+            List<char> l = null;
+            if (await Yurut(Dil.C("Sürücü bağlanıyor…"), t => l = SurucuHarfi.BosHarfler(), null) != null || l == null) return;
+            char h = await HarfSec(l.OrderBy(x => x).ToList());
+            if (h != '\0') await Bagla(h);
+        }
+
+        Task GezgindeAc()
+        {
+            if (sunucu != null) GezginAc(harf);
+            return Task.FromResult(0);
         }
 
         /// <summary>Sürücü harfini kaldırır; bekleyen yazmalar tamamlanır. Kullanıcı vazgeçerse false.</summary>
@@ -1345,13 +1358,14 @@ namespace MacWinDiskBridge
             await Yurut(metin, t => ayrildi = SurucuHarfi.Ayir(harf, zorla), null);
             if (!ayrildi && !zorla)
             {
-                if (!await Onayla(Dil.C("{0}: sürücüsü yine de ayrılsın mı?", harf),
-                    Dil.C("Sürücüde açık bir dosya veya pencere olabilir.") + " " +
+                // Yalnızca açık bir Gezgin penceresi varsa kaybedilecek bir şey yoktur; sorulmaz.
+                if (s.AcikYazma && !await Onayla(Dil.C("{0}: sürücüsü yine de ayrılsın mı?", harf),
+                    Dil.C("Sürücüde yazmak için açık bir dosya var.") + " " +
                     Dil.C("Açık dosyalardaki kaydedilmemiş değişiklikler kaybolur."), Dil.C("Yine de ayır"))) return false;
                 await Yurut(metin, t => SurucuHarfi.Ayir(harf, true), null);
             }
             baglantiSaati.Stop();
-            await Yurut(metin, t => s.Dispose(), null);
+            await Yurut(metin, t => { s.Dispose(); SurucuHarfi.SinirGeriAl(); }, null);
             sunucu = null;
             await Tazele();
             DugmeleriAyarla();

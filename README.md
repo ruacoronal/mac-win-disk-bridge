@@ -31,7 +31,7 @@ Download one of these from [Releases](https://github.com/ruacoronal/mac-win-disk
 - **`MacWinDiskBridge.exe`**: the portable version. Run it from anywhere, nothing is installed.
 
 Removing the program keeps your settings and the recovery records of interrupted disk writes in
-`%LOCALAPPDATA%\MacWinDiskBridge`. If you accepted the 4 GB limit for drive letters, that Windows setting stays too.
+`%LOCALAPPDATA%\MacWinDiskBridge`.
 
 For scripts, from an administrator prompt: `MacWinDiskBridge-Setup.exe /quiet [/nodesktop]`, or `/uninstall /quiet` to remove.
 
@@ -58,9 +58,12 @@ write, run First Aid in Disk Utility on a Mac.
 ### Drive letters
 
 No driver is installed. The Windows WebClient service maps the letter to a server inside the program that only accepts
-connections from the same PC. Keep the program open while the drive is in use. By default Windows refuses files over
-50 MB on such drives; the program asks before raising that system-wide limit to 4 GB. Copy larger files from the
-program's own window.
+connections from the same PC. Keep the program open while the drive is in use. A free letter is chosen automatically;
+*More actions > Mount with another letter* lets you pick one.
+
+By default Windows refuses files over 50 MB on such drives. While a drive is mounted the program raises that
+system-wide limit to 4 GB, and puts the old value back when you unmount. This restarts the WebClient service, so it is
+skipped if you have other WebDAV drives connected. Copy larger files from the program's own window.
 
 ## Limits
 

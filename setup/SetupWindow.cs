@@ -15,7 +15,7 @@ using System.Windows.Media.Imaging;
 [assembly: AssemblyTitle(MacWinDiskBridge.Uygulama.Ad + " Setup")]
 [assembly: AssemblyProduct(MacWinDiskBridge.Uygulama.Ad)]
 [assembly: AssemblyInformationalVersion(MacWinDiskBridge.Uygulama.Surum)]
-[assembly: AssemblyVersion("0.6.0.0")]
+[assembly: AssemblyVersion("0.6.1.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MacWinDiskBridge.Setup

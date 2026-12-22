@@ -10,7 +10,14 @@ static class B {
         var k = new DosyaKaynagi(img); var bl = Bolum.Bul(k).First(x => x.Okunabilir); var b = new HfsPlus(k, bl.Bas, bl.Boyut); HfsYazici y = null; string sunucuHatasi = null;
         var s = new DavSunucu(b, () => y); s.Hata += m => sunucuHatasi = m;
         char h = SurucuHarfi.BosHarfler().Last(); string d = h + ":\\"; var sw = Stopwatch.StartNew();
+        var c = SurucuHarfi.Coz(new[] { "New connections will be remembered.", "", "Status  Local  Remote  Network", "-----",
+            @"OK           Z:        \\server\share           Microsoft Windows Network", @"             G:        \\localhost@50123\0123456789abcdef0123456789abcdef\My Disk ", "                                                Web Client Network",
+            @"                       \\cloud@SSL\DavWWWRoot     Web Client Network", "The command completed successfully." });
+        T("net use cozumu", c.Count == 3 && c[0].Harf == 'Z' && !c[0].Dav && c[0].Port == 0 && c[1].Harf == 'G' && c[1].Dav && c[1].Port == 50123 && c[2].Harf == '\0' && c[2].Dav && c[2].Port == 0);
         try {
+            T("dolu harf atlanir", SurucuHarfi.Bagla(new[] { 'C', h }, s.Unc) == h); T("bagli harf bos sayilmaz", !SurucuHarfi.BosHarfler().Contains(h));
+            var acik = SurucuHarfi.Baglantilar(); T("kendi baglantisi taninir", acik.Any(x => x.Harf == h && x.Port != 0 && x.Dav)); SurucuHarfi.OluleriKaldir(acik); T("calisan surucuye dokunulmaz", Directory.Exists(d));
+            SurucuHarfi.Ayir(h, true);
             SurucuHarfi.Bagla(h, s.Unc); Console.WriteLine("baglandi " + h + ": " + sw.ElapsedMilliseconds + " ms"); T("harf gorunuyor", Directory.Exists(d));
             T("kok listesi", Directory.GetFileSystemEntries(d).Length >= 5); T("700 dosyalik klasor", Directory.GetFiles(d + "Çok Dosya").Length == 700);
             string buyuk = d + @"Belgeler\büyük.bin", yerel = Path.Combine(gecici, "buyuk.bin"); File.Copy(buyuk, yerel, true);
@@ -31,10 +38,14 @@ static class B {
             bool bildirdi = Olmaz(() => File.Delete(d + "sabit1")); Thread.Sleep(500); T("sabit bag reddedildi ve duruyor", bildirdi && File.ReadAllText(d + "sabit1") == "ortak"); Console.WriteLine("      (Windows reddi bildirdi: " + bildirdi + ")");
             for (int i = 0; i < 40; i++) File.WriteAllText(d + "klasör B\\çoklu " + i + ".txt", new string('a', i * 300)); T("40 dosya", Directory.GetFiles(d + "klasör B", "çoklu*").Length == 40);
             var buyukVeri = new byte[14 << 20]; T("yer yokken yazma reddi", Olmaz(() => File.WriteAllBytes(d + "sigmaz.bin", buyukVeri)) || !File.Exists(d + "sigmaz.bin") || new FileInfo(d + "sigmaz.bin").Length == 0);
-            using (var ak = new FileStream(d + "klasör B\\açık.txt", FileMode.Create)) { ak.WriteByte(65); T("acik dosya varken ayirma reddi", !SurucuHarfi.Ayir(h, false)); }
+            using (var ak = new FileStream(d + "klasör B\\açık.txt", FileMode.Create)) { ak.WriteByte(65); T("acik yazma gorulur", s.AcikYazma); T("acik dosya varken ayirma reddi", !SurucuHarfi.Ayir(h, false)); }
+            for (int i = 0; i < 50 && s.AcikYazma; i++) Thread.Sleep(100); T("acik yazma kapaninca biter", !s.AcikYazma);
             T("ayirma", SurucuHarfi.Ayir(h, false)); T("harf kalkti", !Directory.Exists(d));
         } catch (Exception e) { hata++; Console.WriteLine("FAIL  " + e); }
         finally { SurucuHarfi.Ayir(h, true); s.Dispose(); if (y != null && !y.Kapali) y.Kapat(); }
+        try {   // program çökerse geride kalan harf
+            var s2 = new DavSunucu(b, () => null); SurucuHarfi.Bagla(h, s2.Unc); s2.Dispose(); var kalan = SurucuHarfi.Baglantilar(); bool vardi = kalan.Any(x => x.Harf == h);
+            SurucuHarfi.OluleriKaldir(kalan); T("olu harf kaldirilir", vardi && !SurucuHarfi.Baglantilar().Any(x => x.Harf == h)); } catch (Exception e) { hata++; Console.WriteLine("FAIL  " + e); SurucuHarfi.Ayir(h, true); }
         T("sunucu hatasi yok: " + sunucuHatasi, sunucuHatasi == null); T("yazici hatasiz", y != null);
         k.Dispose(); k = new DosyaKaynagi(img); b = new HfsPlus(k, bl.Bas, bl.Boyut); var kb = b.Ara(2, "klasör B"); T("yeniden acinca kalici", b.Ara(kb.Cnid, "açık.txt").Boyut == 1 && b.Listele(kb.Cnid).Count == 42); HfsYazici.Denetle(b, CancellationToken.None, x => { }); k.Dispose();
         Console.WriteLine("toplam hata: " + hata + ", sure " + sw.ElapsedMilliseconds + " ms"); return hata;

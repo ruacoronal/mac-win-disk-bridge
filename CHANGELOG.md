@@ -2,7 +2,21 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, on-disk writing is considered experimental.
 
-## 0.6.0 (beta) - 2026-12-22
+## 0.6.1 (beta) - 2026-12-22
+
+First published version.
+
+### Fixed
+- File Explorer now opens the mounted drive with normal rights. It was started as administrator, where Windows does not
+  show the drive letter.
+- Letters used by the desktop session are recognized, and dead letters left by a crash are removed.
+
+### Changed
+- Mounting is one click: no letter menu and no question about the Windows file size limit. The limit is raised only
+  while a drive is mounted.
+- Unmounting asks only if a file on the drive is open for writing. The warning about writing is shown once.
+
+## 0.6.0 - not published
 
 ### Added
 - APFS volumes, read-only: clones, sparse files, hard links, zlib-compressed files.

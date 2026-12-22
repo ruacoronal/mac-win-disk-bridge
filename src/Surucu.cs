@@ -16,6 +16,7 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.ServiceProcess;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Xml;
 using Microsoft.Win32;
@@ -45,8 +46,14 @@ namespace MacWinDiskBridge
         readonly Timer saat;
         readonly object saatKilidi = new object();
         DateTime ilkYazma = DateTime.MaxValue;
+        readonly HashSet<string> kilitler = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int etkin;
         volatile bool kapali;
+
+        /// <summary>Sürücüde yazmak için açık tutulan dosya var mı? Windows bunları LOCK ile bildirir.</summary>
+        public bool AcikYazma { get { lock (kilitler) return kilitler.Count > 0; } }
+
+        void KilitKaldir(string[] p) { lock (kilitler) kilitler.Remove(Adres(p)); }
 
         /// <summary>Gezgin'den yapılan her değişiklikte artar.</summary>
         public volatile int Degisim;
@@ -176,7 +183,7 @@ namespace MacWinDiskBridge
                     case "MOVE": Tasi(q, s, p); break;
                     case "PROPPATCH": OzellikYaz(q, s, p); break;
                     case "LOCK": Kilitle(q, s, p); break;
-                    case "UNLOCK": s.StatusCode = 204; break;
+                    case "UNLOCK": KilitKaldir(p); s.StatusCode = 204; break;
                     default: throw new DurumHatasi(405);
                 }
             }
@@ -414,6 +421,7 @@ namespace MacWinDiskBridge
             var o = Olan(p).O;
             y.SilmeyiDenetle(o, CancellationToken.None);
             y.Sil(o, CancellationToken.None, () => { });
+            KilitKaldir(p);
             YazmaOldu();
             s.StatusCode = 204;
         }
@@ -437,6 +445,7 @@ namespace MacWinDiskBridge
                 y.Sil(var_.O, CancellationToken.None, () => { });
             }
             y.Tasi(o, ust, hp[hp.Length - 1]);
+            KilitKaldir(p);
             YazmaOldu();
             s.StatusCode = var_ == null || ayni ? 201 : 204;
         }
@@ -490,6 +499,7 @@ namespace MacWinDiskBridge
                 Koy(y, ust, p, null, Stream.Null, 0);
                 YazmaOldu();
             }
+            lock (kilitler) kilitler.Add(Adres(p));
             string kilit = "opaquelocktoken:" + Guid.NewGuid();
             s.Headers["Lock-Token"] = "<" + kilit + ">";
             Xml(s, h == null ? 201 : 200, "<D:prop xmlns:D=\"DAV:\"><D:lockdiscovery><D:activelock><D:locktype><D:write/>"
@@ -502,7 +512,7 @@ namespace MacWinDiskBridge
     /// <summary>Sürücü harfi işlemleri ve Windows WebClient hizmeti.</summary>
     public static class SurucuHarfi
     {
-        const string Ayarlar = @"SYSTEM\CurrentControlSet\Services\WebClient\Parameters";
+        const string HizmetAyari = @"SYSTEM\CurrentControlSet\Services\WebClient\Parameters";
 
         [DllImport("user32")] static extern IntPtr GetShellWindow();
         [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint no);
@@ -584,18 +594,107 @@ namespace MacWinDiskBridge
             }
         }
 
-        public static List<char> BosHarfler()
+        /// <summary>Klasörü veya sürücüyü Gezgin'de açar. Yönetici yetkisiyle başlatılan bir Gezgin, normal
+        /// oturumda bağlanan harfi göremez.</summary>
+        public static void GezginAc(char harf)
         {
-            var dolu = new HashSet<char>(DriveInfo.GetDrives().Select(d => d.Name[0]));
+            NormalYetkiyle(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
+                harf + ":\\", false);
+        }
+
+        static uint Komut(string komut)
+        {
+            return NormalYetkiyle(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /s /c \"" + komut + "\"", true);
+        }
+
+        public class Baglanti
+        {
+            public char Harf;       // harfsiz bağlantıda '\0'
+            public string Yol;
+            public bool Dav;
+            /// <summary>Bu programın sunucusuysa bağlantı noktası, değilse 0.</summary>
+            public int Port
+            {
+                get
+                {
+                    var m = Regex.Match(Yol, @"^\\\\localhost@(\d{1,5})\\[0-9a-f]{32}\\", RegexOptions.IgnoreCase);
+                    return m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
+                }
+            }
+        }
+
+        /// <summary>"net use" çıktısını okur; yol uzunsa ağın adı sonraki satırdadır.</summary>
+        public static List<Baglanti> Coz(string[] satirlar)
+        {
+            var l = new List<Baglanti>();
+            for (int i = 0; i < satirlar.Length; i++)
+            {
+                var m = Regex.Match(satirlar[i], @"(?:\b([A-Z]):\s+)?(\\\\\S.*)$");
+                if (!m.Success) continue;
+                const string dav = "Web Client Network";
+                l.Add(new Baglanti
+                {
+                    Harf = m.Groups[1].Success ? m.Groups[1].Value[0] : '\0', Yol = m.Groups[2].Value.Trim(),
+                    Dav = satirlar[i].Contains(dav) || i + 1 < satirlar.Length && satirlar[i + 1].Contains(dav)
+                });
+            }
+            return l;
+        }
+
+        /// <summary>Masaüstü oturumunun ağ bağlantıları; yöneticiyken bunlar doğrudan görülemez.</summary>
+        public static List<Baglanti> Baglantilar()
+        {
+            string f = Path.GetTempFileName();
+            try
+            {
+                Komut("\"" + Path.Combine(Environment.SystemDirectory, "net.exe") + "\" use > \"" + f + "\"");
+                return Coz(File.ReadAllLines(f, Encoding.Default));
+            }
+            catch (IOException) { return new List<Baglanti>(); }
+            finally { try { File.Delete(f); } catch (IOException) { } }
+        }
+
+        /// <summary>Beklenmedik biçimde kapanmış eski bir oturumdan kalan, artık yanıt vermeyen harfleri kaldırır.</summary>
+        public static void OluleriKaldir(List<Baglanti> l)
+        {
+            var dinleyen = new HashSet<int>(System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties()
+                .GetActiveTcpListeners().Select(x => x.Port));
+            foreach (var b in l.Where(x => x.Harf != '\0' && x.Port != 0 && !dinleyen.Contains(x.Port)).ToList())
+                if (Ayir(b.Harf, true)) l.Remove(b);
+        }
+
+        public static List<char> BosHarfler() { return BosHarfler(Baglantilar()); }
+
+        /// <summary>Boş harfler; en uygunu başta: son kullanılan, sonra M'den Z'ye, sonra kalanlar.</summary>
+        public static List<char> BosHarfler(List<Baglanti> l)
+        {
+            var dolu = new HashSet<char>(DriveInfo.GetDrives().Select(d => d.Name[0]).Concat(l.Select(b => b.Harf)));
             using (var k = Registry.CurrentUser.OpenSubKey("Network"))
                 if (k != null) foreach (var a in k.GetSubKeyNames()) dolu.Add(char.ToUpperInvariant(a[0]));
-            return Enumerable.Range('D', 23).Select(x => (char)x).Where(x => !dolu.Contains(x)).ToList();
+            return Enumerable.Range('D', 23).Select(x => (char)x).Where(x => !dolu.Contains(x))
+                .OrderBy(x => Ayarlar.Al("drive", "") == x.ToString() ? 0 : x >= 'M' ? 1 : 2).ThenBy(x => x).ToList();
         }
 
         public static void Bagla(char harf, string unc)
         {
-            if (Net("use " + harf + ": \"" + unc + "\" /persistent:no") != 0)
-                throw new DiskHatasi("Windows sürücü harfini bağlayamadı. Başka bir harf deneyin.");
+            if (Net("use " + harf + ": \"" + unc + "\" /persistent:no") == 0)
+            {
+                // Harf, kullanıcının gördüğü oturumda gerçekten açılıyor mu?
+                for (int i = 0; i < 5; i++, Thread.Sleep(400))
+                    if (Komut("if exist " + harf + ":\\ (exit 0) else (exit 1)") == 0) return;
+                Ayir(harf, true);
+            }
+            throw new DiskHatasi("Windows sürücü harfini bağlayamadı.");
+        }
+
+        /// <summary>Sırayla dener: başka bir programın tuttuğu harf önceden görülemeyebilir.</summary>
+        public static char Bagla(IEnumerable<char> harfler, string unc)
+        {
+            DiskHatasi son = null;
+            foreach (char h in harfler.Take(3))
+                try { Bagla(h, unc); return h; }
+                catch (DiskHatasi e) { son = e; }
+            throw son ?? new DiskHatasi("Boş sürücü harfi kalmadı.");
         }
 
         /// <summary>Harfi ayırır. Açık dosya varsa ve zorla değilse false döner.</summary>
@@ -608,33 +707,61 @@ namespace MacWinDiskBridge
 
         static long Ayar(string ad)
         {
-            using (var k = Registry.LocalMachine.OpenSubKey(Ayarlar))
+            using (var k = Registry.LocalMachine.OpenSubKey(HizmetAyari))
             {
                 object d = k == null ? null : k.GetValue(ad);
                 return d is int ? (uint)(int)d : 0;
             }
         }
 
-        /// <summary>Windows'un 50 MB dosya ve yaklaşık 1000 öğelik klasör sınırları duruyor mu?</summary>
-        public static bool SinirDar
+        /// <summary>
+        /// Windows'un 50 MB dosya ve yaklaşık 1000 öğelik klasör sınırını sürücü bağlıyken 4 GB'a çıkarır.
+        /// Eski değerler saklanır ve SinirGeriAl ile yerine konur. Hizmet yeniden başlatılacağı için başka bir
+        /// WebDAV bağlantısı varsa dokunulmaz; o zaman ve hata olursa sürücü Windows'un sınırıyla bağlanır.
+        /// </summary>
+        public static void SinirGenislet(List<Baglanti> l)
         {
-            get { return Ayar("FileSizeLimitInBytes") < 0xFFFFFFFF || Ayar("FileAttributesLimitInBytes") < 20000000; }
+            if (!YoneticiMi() || l.Any(b => b.Dav)) return;
+            long boy = Ayar("FileSizeLimitInBytes"), nitelik = Ayar("FileAttributesLimitInBytes");
+            if (boy == 0xFFFFFFFF && nitelik >= 20000000) return;
+            try
+            {
+                if (Ayarlar.Al("webclient", "") == "") Ayarlar.Yaz("webclient", boy + "," + nitelik);
+                SinirYaz(0xFFFFFFFF, 100000000);
+                using (var h = new ServiceController("WebClient"))
+                    if (h.Status == ServiceControllerStatus.Running)
+                    {
+                        h.Stop();
+                        h.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(20));
+                    }
+            }
+            catch (Exception) { }       // sınır kolaylıktır; bağlamayı engellemez
         }
 
-        public static void SinirGenislet()
+        /// <summary>Windows'un eski sınırını yerine koyar; çalışan hizmet bunu sonraki başlangıcında okur.</summary>
+        public static void SinirGeriAl()
         {
-            using (var k = Registry.LocalMachine.OpenSubKey(Ayarlar, true))
+            var p = Ayarlar.Al("webclient", "").Split(',');
+            long boy, nitelik;
+            if (p.Length != 2 || !YoneticiMi() || !long.TryParse(p[0], out boy) || !long.TryParse(p[1], out nitelik)) return;
+            try
             {
-                if (k == null) throw new DiskHatasi("Windows WebClient hizmeti bulunamadı.");
-                k.SetValue("FileSizeLimitInBytes", -1, RegistryValueKind.DWord);            // 4 GB: en yüksek değer
-                k.SetValue("FileAttributesLimitInBytes", 100000000, RegistryValueKind.DWord);
+                SinirYaz(boy, nitelik);
+                Ayarlar.Yaz("webclient", "");
             }
-            using (var h = new ServiceController("WebClient"))
-                if (h.Status == ServiceControllerStatus.Running)
-                {
-                    h.Stop();
-                    h.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(20));
-                }
+            catch (Exception) { }       // kayıt durur, sonraki açılışta yeniden denenir
+        }
+
+        static void SinirYaz(long boy, long nitelik)
+        {
+            using (var k = Registry.LocalMachine.OpenSubKey(HizmetAyari, true))
+            {
+                if (k == null) return;
+                foreach (var x in new[] { new KeyValuePair<string, long>("FileSizeLimitInBytes", boy),
+                    new KeyValuePair<string, long>("FileAttributesLimitInBytes", nitelik) })
+                    if (x.Value == 0) k.DeleteValue(x.Key, false);      // önceden yoktu
+                    else k.SetValue(x.Key, unchecked((int)x.Value), RegistryValueKind.DWord);
+            }
         }
 
         public static void HizmetiBaslat()
