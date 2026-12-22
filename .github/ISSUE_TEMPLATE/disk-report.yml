@@ -1,0 +1,22 @@
+name: Real disk result / Gerçek disk sonucu
+description: Tell us how a real Mac disk behaved / Gerçek bir Mac diskindeki sonucu paylaşın
+labels: [disk-report]
+body:
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version that formatted the disk / Diski biçimlendiren macOS sürümü
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What worked and what did not? / Ne çalıştı, ne çalışmadı?
+      description: If you wrote to the disk, add the result of First Aid on a Mac.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics / Tanılama bilgisi
+      render: text

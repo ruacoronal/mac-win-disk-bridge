@@ -1,0 +1,667 @@
+<!-- Pencerenin görünümü. Renkler Pencere.cs içindeki Tema sınıfından gelir. -->
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      x:Name="Kok" Background="{DynamicResource Zemin}" TextElement.Foreground="{DynamicResource Metin}"
+      TextElement.FontFamily="Segoe UI Variable Text, Segoe UI" TextElement.FontSize="13"
+      UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <Grid.Resources>
+    <FontFamily x:Key="Simgeler">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+
+    <Style x:Key="Odak">
+      <Setter Property="Control.Template">
+        <Setter.Value>
+          <ControlTemplate>
+            <Rectangle RadiusX="7" RadiusY="7" Stroke="{DynamicResource Vurgu}" StrokeThickness="2" Margin="-1"/>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Düğmeler: Tag simgeyi, Content metni taşır -->
+    <Style x:Key="Dugme" TargetType="Button">
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="Padding" Value="11,0"/>
+      <Setter Property="Margin" Value="0,0,4,0"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource Metin}"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Odak}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid>
+              <Border x:Name="Arka" Background="{TemplateBinding Background}" CornerRadius="7"/>
+              <Border x:Name="Uzeri" Background="{DynamicResource Ustu}" CornerRadius="7" Opacity="0"/>
+              <StackPanel Orientation="Horizontal" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"
+                          HorizontalAlignment="Center">
+                <TextBlock x:Name="Simge" Text="{TemplateBinding Tag}" FontFamily="{StaticResource Simgeler}"
+                           FontSize="15" VerticalAlignment="Center"/>
+                <ContentPresenter x:Name="Yazi" Margin="8,0,0,1" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="Content" Value="{x:Null}">
+                <Setter TargetName="Yazi" Property="Visibility" Value="Collapsed"/>
+              </Trigger>
+              <Trigger Property="Tag" Value="{x:Null}">
+                <Setter TargetName="Simge" Property="Visibility" Value="Collapsed"/>
+                <Setter TargetName="Yazi" Property="Margin" Value="0,0,0,1"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Trigger.EnterActions>
+                  <BeginStoryboard><Storyboard>
+                    <DoubleAnimation Storyboard.TargetName="Uzeri" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.09"/>
+                  </Storyboard></BeginStoryboard>
+                </Trigger.EnterActions>
+                <Trigger.ExitActions>
+                  <BeginStoryboard><Storyboard>
+                    <DoubleAnimation Storyboard.TargetName="Uzeri" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.16"/>
+                  </Storyboard></BeginStoryboard>
+                </Trigger.ExitActions>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Simge" Property="Opacity" Value="0.6"/>
+                <Setter TargetName="Yazi" Property="Opacity" Value="0.6"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.38"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="AnaDugme" TargetType="Button">
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="Padding" Value="14,0"/>
+      <Setter Property="Margin" Value="0,0,10,0"/>
+      <Setter Property="Background" Value="{DynamicResource Vurgu}"/>
+      <Setter Property="Foreground" Value="{DynamicResource VurguYazi}"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Odak}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Arka" Background="{TemplateBinding Background}" CornerRadius="7">
+              <StackPanel Orientation="Horizontal" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"
+                          HorizontalAlignment="Center">
+                <TextBlock x:Name="Simge" Text="{TemplateBinding Tag}" FontFamily="{StaticResource Simgeler}"
+                           FontSize="15" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <ContentPresenter VerticalAlignment="Center" Margin="0,0,0,1" TextElement.FontWeight="SemiBold"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="Tag" Value="{x:Null}">
+                <Setter TargetName="Simge" Property="Visibility" Value="Collapsed"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Arka" Property="Opacity" Value="0.9"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Arka" Property="Opacity" Value="0.78"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.4"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="PencereDugmesi" TargetType="Button">
+      <Setter Property="Width" Value="44"/>
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Foreground" Value="{DynamicResource Metin}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Arka" Background="Transparent">
+              <TextBlock x:Name="Simge" Text="{TemplateBinding Tag}" FontFamily="{StaticResource Simgeler}" FontSize="10"
+                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Arka" Property="Background" Value="{DynamicResource Ustu}"/>
+              </Trigger>
+              <MultiTrigger>
+                <MultiTrigger.Conditions>
+                  <Condition Property="IsMouseOver" Value="True"/>
+                  <Condition Property="Name" Value="Kapat"/>
+                </MultiTrigger.Conditions>
+                <Setter TargetName="Arka" Property="Background" Value="#C93A2E"/>
+                <Setter TargetName="Simge" Property="Foreground" Value="White"/>
+              </MultiTrigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Yazma anahtarı -->
+    <Style x:Key="Anahtar" TargetType="CheckBox">
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Odak}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Metin}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <StackPanel Orientation="Horizontal" Background="Transparent" Height="34">
+              <ContentPresenter VerticalAlignment="Center" Margin="8,0,9,1"/>
+              <Border x:Name="Yol" Width="36" Height="20" CornerRadius="10" Background="{DynamicResource Kapali}"
+                      VerticalAlignment="Center">
+                <Ellipse x:Name="Top" Width="14" Height="14" Fill="White" HorizontalAlignment="Left" Margin="3,0"/>
+              </Border>
+            </StackPanel>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Yol" Property="Background" Value="{DynamicResource Uyari}"/>
+                <Setter TargetName="Top" Property="HorizontalAlignment" Value="Right"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- İnce kaydırma çubuğu -->
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="12"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Track x:Name="PART_Track" IsDirectionReversed="True">
+              <Track.Thumb>
+                <Thumb MinHeight="36">
+                  <Thumb.Template>
+                    <ControlTemplate TargetType="Thumb">
+                      <Border Background="Transparent">
+                        <Border x:Name="Cubuk" Width="6" CornerRadius="3" Background="{DynamicResource Soluk}" Opacity="0.4"/>
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                          <Setter TargetName="Cubuk" Property="Opacity" Value="0.75"/>
+                        </Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Thumb.Template>
+                </Thumb>
+              </Track.Thumb>
+            </Track>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <Trigger Property="Orientation" Value="Horizontal">
+          <Setter Property="Width" Value="Auto"/>
+          <Setter Property="Height" Value="0"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+
+    <!-- Açılır menüler -->
+    <Style TargetType="ContextMenu">
+      <Setter Property="HasDropShadow" Value="False"/>
+      <Setter Property="Foreground" Value="{DynamicResource Metin}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ContextMenu">
+            <Border Background="{DynamicResource Yuzey}" BorderBrush="{DynamicResource Cizgi}" BorderThickness="1"
+                    CornerRadius="10" Padding="5" Margin="6,2,14,16" SnapsToDevicePixels="True">
+              <Border.Effect><DropShadowEffect BlurRadius="16" ShadowDepth="4" Direction="270" Opacity="0.22"/></Border.Effect>
+              <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto" CanContentScroll="False">
+                <ItemsPresenter/>
+              </ScrollViewer>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="MenuItem">
+      <Setter Property="Foreground" Value="{DynamicResource Metin}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="MenuItem">
+            <Border x:Name="Arka" Background="Transparent" CornerRadius="6" Padding="9,6,18,7" MinWidth="80">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="{TemplateBinding Tag}" FontFamily="{StaticResource Simgeler}" FontSize="14" Width="26"
+                           VerticalAlignment="Center"/>
+                <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsHighlighted" Value="True">
+                <Setter TargetName="Arka" Property="Background" Value="{DynamicResource Ustu}"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ToolTip">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ToolTip">
+            <Border Background="{DynamicResource Metin}" CornerRadius="6" Padding="9,5">
+              <ContentPresenter TextElement.Foreground="{DynamicResource Yuzey}" TextElement.FontSize="12"/>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Kenar çubuğu satırı -->
+    <Style x:Key="KenarSatiri" TargetType="ListBoxItem">
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Odak}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Arka" Background="Transparent" CornerRadius="8" Margin="10,1" Padding="9,7">
+              <ContentPresenter/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Arka" Property="Background" Value="{DynamicResource Ustu}"/>
+              </Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Arka" Property="Background" Value="{DynamicResource Secim}"/>
+              </Trigger>
+              <DataTrigger Binding="{Binding Baslik}" Value="True">
+                <Setter Property="IsEnabled" Value="False"/>
+                <Setter TargetName="Arka" Property="Padding" Value="9,12,9,3"/>
+              </DataTrigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Dosya listesi -->
+    <Style x:Key="SutunBasligi" TargetType="GridViewColumnHeader">
+      <Setter Property="Foreground" Value="{DynamicResource Soluk}"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="GridViewColumnHeader">
+            <Grid Background="Transparent" Height="34">
+              <ContentPresenter VerticalAlignment="Center" Margin="10,0,8,0" TextElement.FontSize="12"
+                                TextElement.FontWeight="SemiBold" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+              <Thumb x:Name="PART_HeaderGripper" HorizontalAlignment="Right" Width="9" Cursor="SizeWE" Margin="0,9">
+                <Thumb.Template>
+                  <ControlTemplate TargetType="Thumb">
+                    <Border Background="Transparent"><Rectangle Width="1" Fill="{DynamicResource Cizgi}"/></Border>
+                  </ControlTemplate>
+                </Thumb.Template>
+              </Thumb>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="Role" Value="Padding">
+                <Setter TargetName="PART_HeaderGripper" Property="Visibility" Value="Collapsed"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="DosyaSatiri" TargetType="ListViewItem">
+      <Setter Property="Height" Value="38"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListViewItem">
+            <Border x:Name="Arka" Background="Transparent" CornerRadius="7" BorderThickness="1" BorderBrush="Transparent">
+              <GridViewRowPresenter VerticalAlignment="Center" Margin="-1,0"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Arka" Property="Background" Value="{DynamicResource Zemin}"/>
+              </Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Arka" Property="Background" Value="{DynamicResource Secim}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Arka" Property="BorderBrush" Value="{DynamicResource Vurgu}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <DataTemplate x:Key="AdHucresi">
+      <StackPanel Orientation="Horizontal" Margin="4,0,0,0">
+        <Grid Width="28" Height="26">
+          <Viewbox Width="25" Visibility="{Binding KlasorGorunur}">
+            <Canvas Width="26" Height="22">
+              <Path Fill="{DynamicResource KlasorArka}" Data="M2,4 Q2,2 4,2 L9.5,2 Q10.6,2 11.3,2.8 L12.8,4.5 L22,4.5 Q24,4.5 24,6.5 L24,12 L2,12 Z"/>
+              <Path Fill="{DynamicResource KlasorOn}" Data="M1.6,9 Q1.4,7.2 3.2,7.2 L22.8,7.2 Q24.6,7.2 24.4,9 L23.6,18.2 Q23.4,20 21.6,20 L4.4,20 Q2.6,20 2.4,18.2 Z"/>
+            </Canvas>
+          </Viewbox>
+          <Border Width="21" Height="25" CornerRadius="4" Visibility="{Binding DosyaGorunur}"
+                  Background="{DynamicResource Kagit}" BorderBrush="{DynamicResource KagitCizgi}" BorderThickness="1">
+            <TextBlock Text="{Binding Simge}" Foreground="{Binding Renk}" FontFamily="{StaticResource Simgeler}" FontSize="12"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+        </Grid>
+        <StackPanel VerticalAlignment="Center" Margin="9,0,0,0">
+          <TextBlock Text="{Binding Ad}" Opacity="{Binding Koyuluk}"/>
+          <TextBlock Text="{Binding Yer}" FontSize="10.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Soluk}" Visibility="{Binding YerGorunur}"/>
+        </StackPanel>
+      </StackPanel>
+    </DataTemplate>
+    <DataTemplate x:Key="TarihHucresi">
+      <TextBlock Text="{Binding Tarih}" Foreground="{DynamicResource Soluk}" Margin="4,0"/>
+    </DataTemplate>
+    <DataTemplate x:Key="TurHucresi">
+      <TextBlock Text="{Binding Tur}" Foreground="{DynamicResource Soluk}" Margin="4,0" TextTrimming="CharacterEllipsis"/>
+    </DataTemplate>
+    <DataTemplate x:Key="BoyutHucresi">
+      <TextBlock Text="{Binding Boyut}" Foreground="{DynamicResource Soluk}" Margin="4,0" TextAlignment="Right"
+                 HorizontalAlignment="Stretch"/>
+    </DataTemplate>
+
+    <Style x:Key="Cubuk" TargetType="ProgressBar">
+      <Setter Property="Height" Value="6"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ProgressBar">
+            <Border CornerRadius="3" Background="{DynamicResource Kapali}" ClipToBounds="True">
+              <Grid x:Name="PART_Track">
+                <Border x:Name="PART_Indicator" CornerRadius="3" Background="{DynamicResource Vurgu}" HorizontalAlignment="Left"/>
+                <Border x:Name="Gezen" CornerRadius="3" Background="{DynamicResource Vurgu}" HorizontalAlignment="Left"
+                        Width="120" Visibility="Collapsed">
+                  <Border.RenderTransform><TranslateTransform/></Border.RenderTransform>
+                </Border>
+              </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsIndeterminate" Value="True">
+                <Setter TargetName="PART_Indicator" Property="Visibility" Value="Collapsed"/>
+                <Setter TargetName="Gezen" Property="Visibility" Value="Visible"/>
+                <Trigger.EnterActions>
+                  <BeginStoryboard x:Name="Gez"><Storyboard RepeatBehavior="Forever">
+                    <DoubleAnimation Storyboard.TargetName="Gezen" From="-120" To="620" Duration="0:0:1.3"
+                      Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"/>
+                  </Storyboard></BeginStoryboard>
+                </Trigger.EnterActions>
+                <Trigger.ExitActions><StopStoryboard BeginStoryboardName="Gez"/></Trigger.ExitActions>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="Kutu" TargetType="TextBox">
+      <Setter Property="Foreground" Value="{DynamicResource Metin}"/>
+      <Setter Property="CaretBrush" Value="{DynamicResource Metin}"/>
+      <Setter Property="SelectionBrush" Value="{DynamicResource Vurgu}"/>
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border x:Name="Cerceve" Background="{DynamicResource Yuzey}" BorderBrush="{DynamicResource Cizgi}"
+                    BorderThickness="1" CornerRadius="8">
+              <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Cerceve" Property="BorderBrush" Value="{DynamicResource Vurgu}"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Grid.Resources>
+
+  <Grid.ColumnDefinitions>
+    <ColumnDefinition Width="256"/>
+    <ColumnDefinition Width="*"/>
+  </Grid.ColumnDefinitions>
+
+  <!-- Kenar çubuğu -->
+  <Border Background="{DynamicResource Kenar}" BorderBrush="{DynamicResource Cizgi}" BorderThickness="0,0,1,0">
+    <DockPanel>
+      <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Height="56" Margin="19,0,0,0">
+        <Image x:Name="Marka" Width="30" Height="30" RenderOptions.BitmapScalingMode="HighQuality"/>
+        <TextBlock Text="Mac+Win Disk Bridge" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,0,2"
+                   FontFamily="Segoe UI Variable Display, Segoe UI"/>
+      </StackPanel>
+      <Grid DockPanel.Dock="Bottom" Margin="14,6,14,10">
+        <StackPanel Orientation="Horizontal">
+          <Button x:Name="Yenile" Style="{StaticResource Dugme}" Tag="&#xE72C;" Padding="9,0"/>
+          <Button x:Name="TemaDugmesi" Style="{StaticResource Dugme}" Padding="9,0"/>
+          <Button x:Name="DilDugmesi" Style="{StaticResource Dugme}" Tag="&#xE774;" Padding="9,0"/>
+        </StackPanel>
+      </Grid>
+      <Border x:Name="AlanKarti" DockPanel.Dock="Bottom" Margin="14,8,14,2" Padding="14,12,14,13" CornerRadius="11"
+              Background="{DynamicResource Yuzey}" BorderBrush="{DynamicResource Cizgi}" BorderThickness="1"
+              Visibility="Collapsed">
+        <StackPanel>
+          <DockPanel>
+            <Border DockPanel.Dock="Right" CornerRadius="5" Background="{DynamicResource Secim}" Padding="6,1,6,2">
+              <TextBlock x:Name="AlanTur" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Vurgu}"/>
+            </Border>
+            <TextBlock x:Name="AlanAd" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                       Margin="0,0,8,0"/>
+          </DockPanel>
+          <ProgressBar x:Name="AlanCubuk" Style="{StaticResource Cubuk}" Margin="0,10,0,8" Maximum="1000"/>
+          <TextBlock x:Name="AlanMetin" FontSize="12" Foreground="{DynamicResource Soluk}" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Border>
+      <ListBox x:Name="Diskler" Background="Transparent" BorderThickness="0" ItemContainerStyle="{StaticResource KenarSatiri}"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled" Foreground="{DynamicResource Metin}">
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="{Binding Simge}" FontFamily="{StaticResource Simgeler}" FontSize="17" Width="28"
+                         Margin="{Binding Girinti}" VerticalAlignment="Center" Foreground="{DynamicResource Vurgu}"
+                         Visibility="{Binding SimgeGorunur}"/>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Text="{Binding Ad}" TextTrimming="CharacterEllipsis" FontWeight="{Binding Kalinlik}"
+                           FontSize="{Binding Punto}" Opacity="{Binding Koyuluk}"/>
+                <TextBlock Text="{Binding Alt}" FontSize="11.5" Foreground="{DynamicResource Soluk}"
+                           TextTrimming="CharacterEllipsis" Visibility="{Binding AltGorunur}"/>
+              </StackPanel>
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </DockPanel>
+  </Border>
+
+  <!-- Ana bölüm -->
+  <Grid Grid.Column="1">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="56"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="38"/>
+    </Grid.RowDefinitions>
+
+    <DockPanel>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+        <Button x:Name="Kucult" Style="{StaticResource PencereDugmesi}" Tag="&#xE921;"/>
+        <Button x:Name="Buyut" Style="{StaticResource PencereDugmesi}" Tag="&#xE922;"/>
+        <Button x:Name="Kapat" Style="{StaticResource PencereDugmesi}" Tag="&#xE8BB;"/>
+      </StackPanel>
+      <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="16,4,8,0" VerticalAlignment="Center">
+        <Button x:Name="Geri" Style="{StaticResource Dugme}" Tag="&#xE72B;" Padding="9,0" Margin="0"/>
+        <Button x:Name="Ileri" Style="{StaticResource Dugme}" Tag="&#xE72A;" Padding="9,0" Margin="0"/>
+      </StackPanel>
+      <Grid DockPanel.Dock="Right" Width="230" Margin="8,4,14,0" VerticalAlignment="Center">
+        <TextBox x:Name="Arama" Style="{StaticResource Kutu}" Padding="32,0,8,0"/>
+        <TextBlock Text="&#xE721;" FontFamily="{StaticResource Simgeler}" FontSize="13" Foreground="{DynamicResource Soluk}"
+                   IsHitTestVisible="False" VerticalAlignment="Center" Margin="12,0,0,0"/>
+        <TextBlock x:Name="AramaIpucu" Foreground="{DynamicResource Soluk}" IsHitTestVisible="False"
+                   VerticalAlignment="Center" Margin="35,0,0,1"/>
+      </Grid>
+      <TextBlock x:Name="Baslik" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Margin="4,2,0,0"
+                 TextTrimming="CharacterEllipsis" FontFamily="Segoe UI Variable Display, Segoe UI"/>
+    </DockPanel>
+
+    <DockPanel Grid.Row="1" Margin="20,2,20,10" LastChildFill="False">
+      <Button x:Name="Indir" Style="{StaticResource AnaDugme}" Tag="&#xE896;"/>
+      <Button x:Name="Ekle" Style="{StaticResource Dugme}" Tag="&#xE710;"/>
+      <Button x:Name="Adlandir" Style="{StaticResource Dugme}" Tag="&#xE8AC;" Padding="9,0"/>
+      <Button x:Name="Sil" Style="{StaticResource Dugme}" Tag="&#xE74D;" Padding="9,0"/>
+      <Button x:Name="Diger" DockPanel.Dock="Right" Style="{StaticResource Dugme}" Tag="&#xE712;" Padding="9,0" Margin="4,0,0,0"/>
+      <Button x:Name="BilgiDugmesi" DockPanel.Dock="Right" Style="{StaticResource Dugme}" Tag="&#xE90C;" Padding="9,0" Margin="4,0,0,0"/>
+      <CheckBox x:Name="Yazma" DockPanel.Dock="Right" Style="{StaticResource Anahtar}"/>
+      <Button x:Name="Surucu" DockPanel.Dock="Right" Style="{StaticResource Dugme}" Tag="&#xE8CE;"/>
+    </DockPanel>
+
+    <Border x:Name="Serit" Grid.Row="2" Margin="20,0,20,10" Padding="14,8,6,9" CornerRadius="9" Visibility="Collapsed"
+            Background="{DynamicResource UyariZemin}">
+      <DockPanel>
+        <Button x:Name="SeritKapat" DockPanel.Dock="Right" Style="{StaticResource Dugme}" Tag="&#xE711;" Height="26"
+                Padding="7,0" VerticalAlignment="Top"/>
+        <TextBlock Text="&#xE946;" FontFamily="{StaticResource Simgeler}" FontSize="15" Foreground="{DynamicResource Uyari}"
+                   Margin="0,4,10,0"/>
+        <TextBlock x:Name="SeritMetin" TextWrapping="Wrap" VerticalAlignment="Center"/>
+      </DockPanel>
+    </Border>
+
+    <DockPanel Grid.Row="3" Margin="20,0,20,0">
+    <Border x:Name="Bilgi" DockPanel.Dock="Right" Width="272" Margin="12,0,0,0" CornerRadius="12" Background="{DynamicResource Yuzey}"
+            BorderBrush="{DynamicResource Cizgi}" BorderThickness="1">
+      <Grid>
+        <TextBlock x:Name="BilgiBos" TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Center" Margin="28"
+                   Foreground="{DynamicResource Soluk}" LineHeight="20"/>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,6,2,6">
+          <StackPanel x:Name="BilgiDolu" Margin="16,12,12,12" Visibility="Collapsed">
+            <Image x:Name="BilgiResim" MaxHeight="230" Margin="0,0,0,14" RenderOptions.BitmapScalingMode="HighQuality"/>
+            <Border x:Name="BilgiMetinKutusu" Background="{DynamicResource Zemin}" CornerRadius="8" Padding="10,8" Margin="0,0,0,14"
+                    Height="210" ClipToBounds="True">
+              <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <TextBlock x:Name="BilgiMetin" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" TextWrapping="Wrap"/>
+              </ScrollViewer>
+            </Border>
+            <TextBlock x:Name="BilgiNot" TextWrapping="Wrap" Foreground="{DynamicResource Uyari}" FontSize="12" Margin="0,0,0,14"/>
+            <TextBlock x:Name="BilgiAd" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <TextBlock x:Name="Bilgi0" FontSize="11.5" Foreground="{DynamicResource Soluk}" Margin="0,14,0,1"/>
+            <TextBlock x:Name="BilgiTur" TextWrapping="Wrap"/>
+            <TextBlock x:Name="Bilgi1" FontSize="11.5" Foreground="{DynamicResource Soluk}" Margin="0,10,0,1"/>
+            <TextBlock x:Name="BilgiBoyutu" TextWrapping="Wrap"/>
+            <TextBlock x:Name="Bilgi2" FontSize="11.5" Foreground="{DynamicResource Soluk}" Margin="0,10,0,1"/>
+            <TextBlock x:Name="BilgiTarih" TextWrapping="Wrap"/>
+            <TextBlock x:Name="Bilgi3" FontSize="11.5" Foreground="{DynamicResource Soluk}" Margin="0,10,0,1"/>
+            <TextBlock x:Name="BilgiYer" TextWrapping="Wrap"/>
+            <WrapPanel Margin="-8,14,0,0">
+              <Button x:Name="BilgiAc" Style="{StaticResource Dugme}" Tag="&#xE8A7;" Foreground="{DynamicResource Vurgu}"/>
+              <Button x:Name="BilgiBoyut" Style="{StaticResource Dugme}" Tag="&#xE8EF;" Foreground="{DynamicResource Vurgu}"/>
+            </WrapPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+    </Border>
+    <Border CornerRadius="12" Background="{DynamicResource Yuzey}"
+            BorderBrush="{DynamicResource Cizgi}" BorderThickness="1">
+      <Grid>
+        <ListView x:Name="Liste" Background="Transparent" BorderThickness="0" Margin="8,2,2,6" SelectionMode="Extended"
+                  ItemContainerStyle="{StaticResource DosyaSatiri}" Foreground="{DynamicResource Metin}"
+                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling"
+                  VirtualizingPanel.ScrollUnit="Pixel" Visibility="Collapsed">
+          <ListView.View>
+            <GridView ColumnHeaderContainerStyle="{StaticResource SutunBasligi}">
+              <GridViewColumn Width="380" CellTemplate="{StaticResource AdHucresi}"/>
+              <GridViewColumn Width="150" CellTemplate="{StaticResource TarihHucresi}"/>
+              <GridViewColumn Width="130" CellTemplate="{StaticResource TurHucresi}"/>
+              <GridViewColumn Width="96" CellTemplate="{StaticResource BoyutHucresi}">
+                <GridViewColumn.HeaderContainerStyle>
+                  <Style TargetType="GridViewColumnHeader" BasedOn="{StaticResource SutunBasligi}">
+                    <Setter Property="HorizontalContentAlignment" Value="Right"/>
+                  </Style>
+                </GridViewColumn.HeaderContainerStyle>
+              </GridViewColumn>
+            </GridView>
+          </ListView.View>
+        </ListView>
+        <StackPanel x:Name="Bos" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="460" Margin="24">
+          <Viewbox Width="112" Margin="0,0,0,18">
+            <Canvas Width="112" Height="84">
+              <Path Stroke="{DynamicResource Vurgu}" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                    Opacity="0.85" Data="M16,44 C28,6 84,6 96,44"/>
+              <Path Stroke="{DynamicResource Vurgu}" StrokeThickness="3" Opacity="0.45" Data="M36,24 L36,44 M56,17 L56,44 M76,24 L76,44"/>
+              <Rectangle Canvas.Left="4" Canvas.Top="46" Width="104" Height="34" RadiusX="9" RadiusY="9"
+                         Fill="{DynamicResource Secim}" Stroke="{DynamicResource Vurgu}" StrokeThickness="2"/>
+              <Ellipse Canvas.Left="88" Canvas.Top="59" Width="8" Height="8" Fill="{DynamicResource Vurgu}"/>
+              <Rectangle Canvas.Left="16" Canvas.Top="61" Width="40" Height="4" RadiusX="2" RadiusY="2"
+                         Fill="{DynamicResource Vurgu}" Opacity="0.4"/>
+            </Canvas>
+          </Viewbox>
+          <TextBlock x:Name="BosBaslik" FontSize="18" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap"
+                     FontFamily="Segoe UI Variable Display, Segoe UI"/>
+          <TextBlock x:Name="BosMetin" Foreground="{DynamicResource Soluk}" TextAlignment="Center" TextWrapping="Wrap"
+                     Margin="0,8,0,0" LineHeight="20"/>
+          <Button x:Name="BosDugme" Style="{StaticResource Dugme}" HorizontalAlignment="Center" Margin="0,14,0,0"
+                  Tag="&#xE8E5;" Foreground="{DynamicResource Vurgu}"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+    </DockPanel>
+
+    <!-- İşlem kartı -->
+    <Border x:Name="Islem" Grid.Row="4" Margin="20,10,20,0" Padding="16,11,8,12" CornerRadius="11" Visibility="Collapsed"
+            Background="{DynamicResource Yuzey}" BorderBrush="{DynamicResource Cizgi}" BorderThickness="1">
+      <DockPanel>
+        <Button x:Name="Iptal" DockPanel.Dock="Right" Style="{StaticResource Dugme}" Margin="10,0,0,0"/>
+        <StackPanel VerticalAlignment="Center">
+          <DockPanel Margin="0,0,0,7">
+            <TextBlock x:Name="IslemSag" DockPanel.Dock="Right" Foreground="{DynamicResource Soluk}" FontSize="12"
+                       Margin="12,0,0,0"/>
+            <TextBlock x:Name="IslemMetin" TextTrimming="CharacterEllipsis"/>
+          </DockPanel>
+          <ProgressBar x:Name="IslemCubuk" Style="{StaticResource Cubuk}" Maximum="1000"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <DockPanel Grid.Row="5" Margin="24,0,24,0">
+      <TextBlock x:Name="Durum" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="{DynamicResource Soluk}"
+                 FontSize="12" Margin="16,0,0,0"/>
+      <StackPanel x:Name="Yol" Orientation="Horizontal" VerticalAlignment="Center" ClipToBounds="True"/>
+    </DockPanel>
+  </Grid>
+
+  <!-- Pencere içi iletişim kutusu -->
+  <Grid x:Name="Perde" Grid.ColumnSpan="2" Visibility="Collapsed" Background="#73000000">
+    <Border x:Name="Kart" Width="440" VerticalAlignment="Center" HorizontalAlignment="Center" CornerRadius="14" Padding="24,22,24,20"
+            Background="{DynamicResource Yuzey}" BorderBrush="{DynamicResource Cizgi}" BorderThickness="1"
+            KeyboardNavigation.TabNavigation="Cycle">
+      <Border.Effect><DropShadowEffect BlurRadius="40" ShadowDepth="10" Direction="270" Opacity="0.3"/></Border.Effect>
+      <StackPanel>
+        <DockPanel>
+          <Border DockPanel.Dock="Left" Width="38" Height="38" CornerRadius="19" Margin="0,0,14,0" VerticalAlignment="Top"
+                  Background="{DynamicResource Secim}">
+            <TextBlock x:Name="KartSimge" FontFamily="{StaticResource Simgeler}" FontSize="17"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock x:Name="KartBaslik" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          </StackPanel>
+        </DockPanel>
+        <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto" Margin="52,8,0,0">
+          <TextBlock x:Name="KartMetin" TextWrapping="Wrap" LineHeight="20" Foreground="{DynamicResource Soluk}"/>
+        </ScrollViewer>
+        <TextBox x:Name="KartKutu" Style="{StaticResource Kutu}" Padding="9,0" Margin="52,12,0,0"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+          <Button x:Name="KartVazgec" Style="{StaticResource Dugme}" MinWidth="84" Margin="0,0,8,0"/>
+          <Button x:Name="KartTamam" Style="{StaticResource AnaDugme}" MinWidth="96" Margin="0"/>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+  </Grid>
+</Grid>

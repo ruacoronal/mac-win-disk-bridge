@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Mac+Win Disk Bridge">
+  <defs>
+    <linearGradient id="z" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#12808A"/>
+      <stop offset="1" stop-color="#0A4C5C"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#z)"/>
+  <g fill="none" stroke-width="20" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#FFFFFF" d="M40 176 L56 80 L88 140 L120 80 M136 176 L168 116 L200 176 L216 80"/>
+    <path stroke="#F5B94F" d="M120 80 L136 176"/>
+  </g>
+</svg>

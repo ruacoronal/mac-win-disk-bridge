@@ -1,0 +1,8 @@
+dist/
+__pycache__/
+*.img
+*.dmg
+*.kayit
+.vs/
+.vscode/
+Thumbs.db

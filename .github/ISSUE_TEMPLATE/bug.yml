@@ -1,0 +1,36 @@
+name: Bug report / Hata bildirimi
+description: Something does not work / Bir şey çalışmıyor
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Please do not attach disk images or screenshots that show private files.
+        Lütfen özel dosyalarınızı gösteren imaj veya ekran görüntüsü eklemeyin.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect? / Ne oldu, ne bekliyordunuz?
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics / Tanılama bilgisi
+      description: More actions > About and shortcuts > Copy diagnostics
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: format
+    attributes:
+      label: Disk format / Disk biçimi
+      options: [APFS, HFS+, Not sure / Emin değilim]
+    validations:
+      required: true
+  - type: checkboxes
+    id: writing
+    attributes:
+      label: Writing / Yazma
+      options:
+        - label: Writing was turned on when this happened / Bu sırada yazma açıktı
