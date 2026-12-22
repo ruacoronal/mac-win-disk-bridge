@@ -12,6 +12,7 @@ Versions follow [Semantic Versioning](https://semver.org). Until 1.0, on-disk wr
 - Copies are read back and compared with SHA-256 (can be turned off).
 - Documents and media open from a temporary read-only copy, without administrator rights.
 - About dialog with diagnostics that contain no file or disk names.
+- One-click installer with Start menu and desktop shortcuts and removal from Windows Settings; the portable file remains.
 - One-command test suite, independent structure checker, automatic builds.
 
 ### Changed

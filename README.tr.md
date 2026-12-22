@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.png" width="112" alt="Mac+Win Disk Bridge logosu"></p>
 <h1 align="center">Mac+Win Disk Bridge</h1>
-<p align="center">Mac disklerini (HFS+ ve APFS) Windows'ta açar. Tek küçük dosya; sürücü ve kurulum yok.<br>
+<p align="center">Mac disklerini (HFS+ ve APFS) Windows'ta açar. Tek tıkla kurulur veya kurulumsuz çalışır; ek sürücü istemez.<br>
 <a href="README.md">English</a> · <a href="CHANGELOG.md">Sürüm notları</a> · <a href="docs/ARCHITECTURE.md">Nasıl çalışır</a> · <a href="SECURITY.md">Güvenlik</a></p>
 
 ![Fotoğraf önizlemesiyle bir APFS diski](docs/dark.png)
@@ -22,9 +22,20 @@
 
 Ayrıca: ham disk imajları, güvenle çıkarma, açık ve koyu tema, Türkçe ve İngilizce.
 
+## Kurulum
+
+[Releases](https://github.com/ruacoronal/mac-win-disk-bridge/releases) sayfasından birini indirin:
+
+- **`MacWinDiskBridge-Setup.exe`**: çalıştırıp **Kur**'a basın. Programı Başlat menüsüne, isterseniz masaüstüne de ekler.
+  Kaldırmak için Windows *Ayarlar > Uygulamalar* bölümünü kullanın.
+- **`MacWinDiskBridge.exe`**: kurulumsuz sürüm. İstediğiniz yerden çalıştırın, bilgisayara bir şey kurmaz.
+
+Program kaldırılınca ayarlarınız ve yarım kalmış disk yazmalarının kurtarma kayıtları `%LOCALAPPDATA%\MacWinDiskBridge`
+klasöründe kalır. Sürücü harfi için 4 GB sınırını kabul ettiyseniz o Windows ayarı da değişmez.
+
 ## Kullanım
 
-1. `MacWinDiskBridge.exe` dosyasını [Releases](https://github.com/ruacoronal/mac-win-disk-bridge/releases) sayfasından indirip çalıştırın ve yönetici iznini onaylayın. Windows, diski doğrudan okumak için bunu ister.
+1. Programı açıp yönetici iznini onaylayın. Windows, diski doğrudan okumak için bunu ister.
 2. Takılı Mac diski kendiliğinden ve salt okunur açılır.
 3. Dosyaları seçip **Seçilenleri kopyala**'ya veya **Sürücü olarak bağla**'ya basın.
 

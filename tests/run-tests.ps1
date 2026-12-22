@@ -35,6 +35,13 @@ try {
     }
     if ($script:failed) { throw 'The tests do not build.' }
 
+    Step 'Build SetupTests' {
+        & "$net\csc.exe" /nologo /codepage:65001 "/out:$work\SetupTests.exe" "/lib:$net\WPF" `
+            "/r:$work\MacWinDiskBridge-Setup.exe,System.Core.dll,System.Xaml.dll,WindowsBase.dll,PresentationCore.dll,PresentationFramework.dll" `
+            "$PSScriptRoot\SetupTests.cs"
+    }
+    Step 'Installer' { & "$work\SetupTests.exe" "$work\MacWinDiskBridge.exe" "$work\MacWinDiskBridge-Setup.exe" "$work\setup" }
+
     Step 'Translations' { python "$PSScriptRoot\check_translations.py" }
     Step 'Make images' { python "$PSScriptRoot\hfs_make.py" "$work\hfs"; python "$PSScriptRoot\apfs_uret.py" "$work\apfs" }
     Step 'Read HFS+' { & "$work\ReadTests.exe" read "$work\hfs" }

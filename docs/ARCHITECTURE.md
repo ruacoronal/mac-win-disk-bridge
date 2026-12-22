@@ -27,6 +27,7 @@ flowchart TD
 | `Inceleme.cs` | Whole-disk search, previews, opening documents |
 | `Pencere.cs`, `Gorunum.cs`, `Arayuz.xaml` | Window, themes, layout |
 | `Dil.cs`, `Ayarlar.cs` | English texts, settings |
+| `setup/` | Installer and uninstaller. The setup file carries the program inside and installs to Program Files, where ordinary programs cannot replace it |
 
 ## How a write stays safe
 

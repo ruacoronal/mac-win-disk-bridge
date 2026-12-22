@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.png" width="112" alt="Mac+Win Disk Bridge logo"></p>
 <h1 align="center">Mac+Win Disk Bridge</h1>
-<p align="center">Open Mac disks (HFS+ and APFS) on Windows. One small file, no driver, no installation.<br>
+<p align="center">Open Mac disks (HFS+ and APFS) on Windows. One-click setup or a single portable file. No driver.<br>
 <a href="README.tr.md">Türkçe</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="docs/ARCHITECTURE.md">How it works</a> · <a href="SECURITY.md">Security</a></p>
 
 ![Browsing an APFS disk with a photo preview](docs/light.png)
@@ -22,9 +22,22 @@
 
 Also: raw disk images, safe eject, light and dark themes, English and Turkish.
 
+## Install
+
+Download one of these from [Releases](https://github.com/ruacoronal/mac-win-disk-bridge/releases):
+
+- **`MacWinDiskBridge-Setup.exe`**: run it and choose **Install**. It adds the program to the Start menu and, if you
+  like, the desktop. Remove it later from Windows *Settings > Apps*.
+- **`MacWinDiskBridge.exe`**: the portable version. Run it from anywhere, nothing is installed.
+
+Removing the program keeps your settings and the recovery records of interrupted disk writes in
+`%LOCALAPPDATA%\MacWinDiskBridge`. If you accepted the 4 GB limit for drive letters, that Windows setting stays too.
+
+For scripts, from an administrator prompt: `MacWinDiskBridge-Setup.exe /quiet [/nodesktop]`, or `/uninstall /quiet` to remove.
+
 ## Use
 
-1. Download `MacWinDiskBridge.exe` from [Releases](https://github.com/ruacoronal/mac-win-disk-bridge/releases), run it and accept the administrator prompt. Windows requires it for reading disks directly.
+1. Start the program and accept the administrator prompt. Windows requires it for reading disks directly.
 2. A connected Mac disk opens by itself, read-only.
 3. Select files and choose **Copy selected**, or choose **Mount as drive**.
 
@@ -65,7 +78,7 @@ Windows 10 or 11 already contains the compiler:
 .\build.cmd
 ```
 
-The result is `dist\MacWinDiskBridge.exe`. The tests also need Python 3.9 or newer and never write to a physical disk:
+The results are `dist\MacWinDiskBridge.exe` and `dist\MacWinDiskBridge-Setup.exe`. The tests also need Python 3.9 or newer and never write to a physical disk:
 
 ```powershell
 .\tests\run-tests.ps1 -Quick
