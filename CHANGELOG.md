@@ -2,7 +2,23 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, on-disk writing is considered experimental.
 
-## 0.8.1 (beta) - not released
+## 0.9.0 (beta) - 2026-12-23
+
+The code that writes to HFS+ is unchanged.
+
+### Added
+- **Updates with one click.** The program looks for a new version once a day, shows it, and after a click downloads, verifies
+  and installs it and opens again. The first version that can update itself is this one; it has to be installed by hand.
+  The portable version opens the releases page instead.
+- **Windows disks in the same window:** NTFS, FAT32, exFAT, ReFS, DVDs and mounted ISO files. Browse, preview, search, use the
+  tools, copy, and with **Writing** turned on add, rename and delete. Deleted items go to the Recycle Bin where there is one.
+  Windows itself reads and writes these disks; the program does not touch the raw partition.
+- The folders of Windows and of programs, user profiles, system files and partitions without a letter cannot be changed.
+
+### Changed
+- Looking for new versions is now on unless you turn it off under *More actions*. See [SECURITY.md](SECURITY.md).
+
+## 0.8.1 (beta) - not published separately
 
 Fixes for the features of 0.8.0, found in a review. The code that writes to HFS+ is unchanged.
 
@@ -25,7 +41,7 @@ Fixes for the features of 0.8.0, found in a review. The code that writes to HFS+
 ### Changed
 - Opening a DMG, a FileVault volume or a snapshot shows one line saying that these were tested only with our own images.
 
-## 0.8.0 (beta) - not released
+## 0.8.0 (beta) - not published separately
 
 Everything added here only reads the Mac disk. The code that writes to HFS+ is the same as in 0.7.0.
 
@@ -51,7 +67,7 @@ Everything added here only reads the Mac disk. The code that writes to HFS+ is t
 - FileVault, snapshots and DMG files were tested only with images from this project's own generators. The encryption
   methods themselves are also checked against published test vectors.
 
-## 0.7.0 (beta) - not released
+## 0.7.0 (beta) - not published separately
 
 ### Fixed, data safety
 - Enabling writing no longer trusts data read earlier. The disk's identity and header are compared again. Before the

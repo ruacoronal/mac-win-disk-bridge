@@ -34,7 +34,7 @@ try {
                 "$PSScriptRoot\$t.cs"
         }
     }
-    $more = @{ SafetyTests = 'FakeDisk'; CopyTests = 'FakeDisk'; WindowTests = 'FakeDisk', 'PrivateHive', 'ReadOnlyWindowTests' }
+    $more = @{ SafetyTests = 'FakeDisk'; CopyTests = 'FakeDisk'; WindowTests = 'FakeDisk', 'PrivateHive', 'ReadOnlyWindowTests', 'WindowsDiskTests' }
     foreach ($t in $more.Keys) {
         Step "Build $t" {
             & "$net\csc.exe" /nologo /codepage:65001 "/out:$work\$t.exe" "/lib:$net\WPF" `

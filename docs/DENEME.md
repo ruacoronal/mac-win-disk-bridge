@@ -1,13 +1,13 @@
 # Gerçek diskle deneme listesi
 
-0.8.0 bugüne kadar yalnızca disk imajlarıyla sınandı. Bu liste programı gerçek bir disk ve Mac ile en az riskle denemek
+0.9.0 bugüne kadar yalnızca disk imajlarıyla sınandı. Bu liste programı gerçek bir disk ve Mac ile en az riskle denemek
 içindir. Sırayla gidin. Bir adım beklendiği gibi olmazsa durun, sonraki aşamaya geçmeyin.
 
 **Gerekenler:** içindekilerin yedeği olan bir Mac diski, içinde önemli hiçbir şey olmayan ikinci bir USB disk ve bir Mac.
 
 Windows bir diski biçimlendirmeyi önerirse her zaman **İptal** deyin.
 
-**Başlamadan önce:** programda *Diğer işlemler > Hakkında ve kısayollar*'ı açıp sürümün **0.8.0** olduğunu kontrol edin.
+**Başlamadan önce:** programda *Diğer işlemler > Hakkında ve kısayollar*'ı açıp sürümün **0.9.0** olduğunu kontrol edin.
 Bilgisayarda kurulu eski bir sürüm varsa Başlat menüsü onu açabilir.
 
 **Diski her çıkarışta:** *Diğer işlemler > Güvenle çıkar* deyin. Bu komut soluksa veya hata verirse diski çekmeyin: programı
@@ -26,6 +26,8 @@ yazmadır: disk açılınca o tamamlanır. Bu yüzden bu programla daha önce hi
 
 ### Yeni özellikler (isteğe bağlı, hepsi yalnızca okur)
 
+- [ ] **Windows diski:** soldan bir USB bellek seçin. Yazmayı açıp bir dosya ekleyin, adını değiştirin, silin; Gezgin'de de aynı
+      görünüyor. Sabit diskte silinen dosya Geri Dönüşüm Kutusu'nda.
 - [ ] **Eşitleme:** küçük bir klasör seçip *Araçlar > Klasörü eşitle* deyin. İkinci kez eşitlediğinizde
       "Eşitlenecek yeni bir şey yok" yazıyor.
 - [ ] **Disk kullanımı:** toplamlar Mac'tekine yakın. APFS'de ortak bloklar ayrıca sayılmadığı için fark olabilir.

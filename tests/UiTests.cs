@@ -103,6 +103,7 @@ static class UiTests
         KurtarmaKaydi.EskiKlasor = Path.Combine(is_, "old-recovery");
         Dil.Ingilizce = false;
         Ayarlar.Yaz("theme", "light");
+        Ayarlar.Yaz("updates", false);
         string klasor = Path.Combine(is_, "Windows klasörü"), inen = Path.Combine(is_, "inen");
         Directory.CreateDirectory(Path.Combine(klasor, "alt"));
         Directory.CreateDirectory(inen);

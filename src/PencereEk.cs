@@ -399,8 +399,8 @@ namespace MacWinDiskBridge
                 Simge = "\uEDA2", Ad = "Disk " + d.No + "  ·  " + Dil.C(d.Model), Alt = Dil.C("Bütün disk") + "  ·  " + Bicim.Boyut(d.Boyut) + (d.Mac == null ? "" : "  ·  " + d.Mac),
                 Deger = new KopyaKaynagi { Ac = () => new DiskKaynagi(d.No), Disk = d.No, Boyut = d.Boyut, Ad = "disk-" + d.No }
             });
-            foreach (var d in diskListesi.Where(x => x.No == no0)) diskEkle(d);
-            if (k0 != null)
+            foreach (var d in diskListesi.Where(x => x.No == no0 && x.No < WinDisk.Sanal)) diskEkle(d);
+            if (k0 != null && !(k0 is WinKaynagi))
             {
                 List<Bolum> bolumler = null;
                 if (await Yurut(Dil.C("Disk okunuyor…"), t => bolumler = Bolum.Bul(k0), null) != null || kapanacak || kaynak != k0) bolumler = new List<Bolum>();
@@ -419,7 +419,7 @@ namespace MacWinDiskBridge
                             Deger = new KopyaKaynagi { Ac = ac, Disk = no0, Bas = b.Bas, Boyut = b.Boyut, Ad = (no0 >= 0 ? "disk-" + no0 : Path.GetFileNameWithoutExtension(k0.Ad)) + "-" + b.No }
                         });
             }
-            foreach (var d in diskListesi.Where(x => x.No != no0).OrderBy(x => x.Mac == null)) diskEkle(d);
+            foreach (var d in diskListesi.Where(x => x.No != no0 && x.No < WinDisk.Sanal).OrderBy(x => x.Mac == null)) diskEkle(d);
             if (kapanacak) return;
             if (l.Count == 0) { await Bildir(Dil.C("Kopyalanacak disk yok. Önce bir disk takın veya imaj açın."), false); return; }
             var c = (KopyaKaynagi)await Sec(Dil.C("Kurtarma kopyası"),

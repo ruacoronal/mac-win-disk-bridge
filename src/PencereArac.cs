@@ -36,12 +36,12 @@ namespace MacWinDiskBridge
                 ekle_("\uEB05", "Disk kullanımı", "Neyin ne kadar yer kapladığını ve en büyük dosyaları gösterir", KullanimGoster);
                 ekle_("\uE9F9", "Dosya listesini kaydet", "Excel'de açılabilen bir CSV dosyası oluşturur", ListeyiKaydet);
                 if (yer.B is Apfs && !GoruntuMu(yer.B)) ekle_("\uE81C", "Anlık görüntüler", "Diskin önceki hâllerini açar", GoruntuSec);
-                if (!YazmaAcik) ekle_("\uE73E", "Diski denetle", "Disk yapısında hata arar, onarım yapmaz", Denetle);
+                if (!YazmaAcik && Win == null) ekle_("\uE73E", "Diski denetle", "Disk yapısında hata arar, onarım yapmaz", Denetle);
             }
             if (!YazmaAcik) ekle_("\uE74E", "Kurtarma kopyası", "Bozulan bir diski sektör sektör imaj dosyasına alır", KurtarmaKopyasiAl);
             if (l.Count == 0) return;
             string nerede = yer == null ? "" : Dil.C("Çalışacağı yer: {0}", Satir.Goster(AracYeri().Yol == "" ? yer.B.Ad : AracYeri().Yol)) + "\n";
-            var c = (Func<Task>)await Sec(Dil.C("Araçlar"), nerede + Dil.C("Hepsi Mac diskini yalnızca okur."), Dil.C("Başlat"), l);
+            var c = (Func<Task>)await Sec(Dil.C("Araçlar"), nerede + Dil.C("Hepsi diski yalnızca okur."), Dil.C("Başlat"), l);
             if (c != null) await c();
         }
 

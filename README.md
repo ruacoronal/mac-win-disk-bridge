@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.png" width="112" alt="Mac+Win Disk Bridge logo"></p>
 <h1 align="center">Mac+Win Disk Bridge</h1>
-<p align="center">Open Mac disks (HFS+ and APFS) on Windows. One-click setup or a single portable file. No driver.<br>
+<p align="center">Open Mac disks (HFS+ and APFS) on Windows, next to your Windows disks. One-click setup or a single portable file. No driver.<br>
 <a href="README.tr.md">Türkçe</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="docs/ARCHITECTURE.md">How it works</a> · <a href="SECURITY.md">Security</a></p>
 
 ![Browsing an APFS disk with a photo preview](docs/light.png)
@@ -24,7 +24,10 @@
 | Collect photos and videos, find duplicates, verify a copy, file list (CSV) | Yes | Yes |
 | Add, rename, replace, move and delete files | Yes, off by default | No, on purpose |
 
-Also: several disks at once, raw and compressed disk images (DMG), a command line tool for scripts, safe eject, light, dark and high contrast colors, English and Turkish.
+**Windows disks** (NTFS, FAT32, exFAT, ReFS, DVDs and mounted ISO files) open in the same window. With **Writing** on you can add,
+rename and delete files there too. Disks with another file system, such as Linux ext4, are listed but cannot be opened.
+
+Also: one-click updates, several disks at once, raw and compressed disk images (DMG), a command line tool for scripts, safe eject, light, dark and high contrast colors, English and Turkish.
 
 ## Install
 
@@ -52,9 +55,23 @@ of the drive, not FileVault), unlock it first.
 The program is not code-signed, so Windows may show an "unknown publisher" warning. You can build it yourself with one
 command, see below.
 
+### Updates
+
+An installed copy looks for a new version once a day and shows a bar when there is one. **Update** downloads the setup file,
+compares it with the checksum of the release, closes the program, installs and opens it again. Mounted drives are unmounted
+first. The portable version only opens the releases page. Turn the daily check off under *More actions*.
+
+### Windows disks
+
+Choose a disk under *Windows disks* in the sidebar. Windows itself does the reading and writing. Existing files are never
+replaced; a new file with the same name gets a number. Deleted items go to the Recycle Bin, or are gone for good on drives
+without one; the question says which. The folders of Windows and of programs, user profiles and system files cannot be
+changed, because the program runs as administrator. Partitions without a drive letter are read-only. Sync and photo
+collection copy only the contents of files, without the "from the internet" mark.
+
 ### Tools
 
-The **Tools** button (Ctrl+T) works on the selected folder, or on the open one if nothing is selected. Every tool only reads the Mac disk.
+The **Tools** button (Ctrl+T) works on the selected folder, or on the open one if nothing is selected. Every tool only reads the disk.
 
 - **Collect photos and videos** copies them into folders by year and month. The capture date comes from the photo; videos and
   photos without one use the file date. A photo that is already there is not copied again. In a Photos library only the

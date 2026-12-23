@@ -650,7 +650,17 @@
       <Button x:Name="Araclar" DockPanel.Dock="Right" Style="{StaticResource Dugme}" Tag="&#xE90F;"/>
     </DockPanel>
 
-    <Border x:Name="Serit" Grid.Row="2" Margin="20,0,20,10" Padding="14,8,6,9" CornerRadius="9" Visibility="Collapsed"
+    <StackPanel Grid.Row="2">
+    <Border x:Name="YeniSerit" Margin="20,0,20,10" Padding="14,7,6,7" CornerRadius="9" Visibility="Collapsed"
+            Background="{DynamicResource Yuzey}" BorderBrush="{DynamicResource Cizgi}" BorderThickness="1">
+      <DockPanel>
+        <Button x:Name="YeniKapat" DockPanel.Dock="Right" Style="{StaticResource Dugme}" Tag="&#xE711;" Height="28" Padding="7,0"/>
+        <Button x:Name="Guncelle" DockPanel.Dock="Right" Style="{StaticResource Dugme}" Height="28" Padding="14,0" Margin="10,0,6,0"/>
+        <TextBlock Text="&#xE895;" FontFamily="{StaticResource Simgeler}" FontSize="15" VerticalAlignment="Center" Margin="0,0,10,0"/>
+        <TextBlock x:Name="YeniMetin" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+      </DockPanel>
+    </Border>
+    <Border x:Name="Serit" Margin="20,0,20,10" Padding="14,8,6,9" CornerRadius="9" Visibility="Collapsed"
             Background="{DynamicResource UyariZemin}">
       <DockPanel>
         <Button x:Name="SeritKapat" DockPanel.Dock="Right" Style="{StaticResource Dugme}" Tag="&#xE711;" Height="26"
@@ -660,6 +670,7 @@
         <TextBlock x:Name="SeritMetin" TextWrapping="Wrap" VerticalAlignment="Center"/>
       </DockPanel>
     </Border>
+    </StackPanel>
 
     <DockPanel Grid.Row="3" Margin="20,0,20,0">
     <Border x:Name="Bilgi" DockPanel.Dock="Right" Width="272" Margin="12,0,0,0" CornerRadius="12" Background="{DynamicResource Yuzey}"

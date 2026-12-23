@@ -26,9 +26,22 @@ It runs as administrator because Windows does not allow raw disk access otherwis
   password are outside its control. The decrypted volume can be read by other programs while it is mounted as a drive;
 - reads a whole disk for a rescue copy, and writes only to the image, its `.map` and its `.sha256` file.
 
-It collects no data and makes no internet connections, with one exception that is **off by default**: if you turn on
-*Check for new versions*, it reads the public release list of this project from `api.github.com` at most once a day,
-counting failed attempts. The request contains no information about you, the PC or the disks. Nothing is downloaded or installed.
+- reads and, after you turn on **Writing**, changes files on Windows disks through Windows itself. Because Windows does not ask
+  an administrator, the program refuses to change the folders of Windows and of programs, user profiles, system files and
+  volumes without a letter.
+
+It collects no data. It connects to the internet only for updates, and only to GitHub:
+
+- Once a day, counting failed attempts, it reads the public release list of this project from `api.github.com`. The request
+  contains no information about you, the PC or the disks; GitHub sees your IP address, as any website does. This is on by
+  default. Turn it off under *More actions*.
+- After you choose **Update**, it downloads the setup file of that release over HTTPS from `github.com`, following redirects only
+  to `*.githubusercontent.com`. The file goes to `update` in the program's folder, which only administrators can write to, so
+  that no other program can exchange it between the check and the start. It is started only if its SHA-256 value is the one in
+  the release and it is the expected, newer version.
+
+The checksum comes from the same release as the file. It protects against a damaged or incomplete download, not against
+someone who controls the GitHub account of the project. The releases are not signed with a separate key.
 
 ## Design notes
 

@@ -41,6 +41,10 @@ namespace MacWinDiskBridge.Setup
         public string Cli { get { return Path.Combine(Folder, "mwdb.exe"); } }
         public string Uninstaller { get { return Path.Combine(Folder, "Uninstall.exe"); } }
         public string StartLink { get { return Path.Combine(StartMenu, Uygulama.Ad + ".lnk"); } }
+        /// <summary>Where the program puts the setup file of an update.</summary>
+        public string UpdateFolder { get { return Path.Combine(Folder, "update"); } }
+        /// <summary>Opens the program after an update; the tests replace it.</summary>
+        public Action<string> Open = file => Process.Start(file);
         public string DesktopLink { get { return Path.Combine(Desktop, Uygulama.Ad + ".lnk"); } }
         public bool RunsAsUninstaller { get { return Same(Self, Uninstaller); } }
 
@@ -121,6 +125,8 @@ namespace MacWinDiskBridge.Setup
                 Delete(Cli);
                 Delete(Cli + ".new");
                 Delete(Uninstaller + ".new");
+                Delete(Path.Combine(UpdateFolder, "MacWinDiskBridge-Setup.exe"));
+                if (Directory.Exists(UpdateFolder) && !Directory.EnumerateFileSystemEntries(UpdateFolder).Any()) Directory.Delete(UpdateFolder);
                 if (!RunsAsUninstaller) Delete(Uninstaller);
             }
             Root.DeleteSubKeyTree(UninstallKey, false);

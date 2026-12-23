@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo.png" width="112" alt="Mac+Win Disk Bridge logosu"></p>
 <h1 align="center">Mac+Win Disk Bridge</h1>
-<p align="center">Mac disklerini (HFS+ ve APFS) Windows'ta açar. Tek tıkla kurulur veya kurulumsuz çalışır; ek sürücü istemez.<br>
+<p align="center">Mac disklerini (HFS+ ve APFS) Windows'ta, Windows disklerinizle aynı pencerede açar. Tek tıkla kurulur veya kurulumsuz çalışır; ek sürücü istemez.<br>
 <a href="README.md">English</a> · <a href="CHANGELOG.md">Sürüm notları</a> · <a href="docs/ARCHITECTURE.md">Nasıl çalışır</a> · <a href="SECURITY.md">Güvenlik</a></p>
 
 ![Fotoğraf önizlemesiyle bir APFS diski](docs/dark.png)
@@ -24,7 +24,10 @@
 | Fotoğraf ve video toplama, yinelenenleri bulma, kopya doğrulama, dosya listesi (CSV) | Var | Var |
 | Dosya ekleme, adlandırma, değiştirme, taşıma, silme | Var, başlangıçta kapalı | Bilerek yok |
 
-Ayrıca: aynı anda birden çok disk, ham ve sıkıştırılmış disk imajları (DMG), betikler için komut satırı, güvenle çıkarma, açık, koyu ve yüksek karşıtlıklı renkler, Türkçe ve İngilizce.
+**Windows diskleri** (NTFS, FAT32, exFAT, ReFS, DVD ve bağlı ISO dosyaları) aynı pencerede açılır. **Yazma** açıkken onlara da
+dosya ekleyebilir, ad değiştirebilir ve silebilirsiniz. Linux ext4 gibi başka biçimdeki diskler listelenir ama açılamaz.
+
+Ayrıca: tek tıkla güncelleme, aynı anda birden çok disk, ham ve sıkıştırılmış disk imajları (DMG), betikler için komut satırı, güvenle çıkarma, açık, koyu ve yüksek karşıtlıklı renkler, Türkçe ve İngilizce.
 
 ## Kurulum
 
@@ -48,9 +51,23 @@ Windows diski biçimlendirmeyi önerirse **İptal** deyin. Diskin kendi donanım
 (FileVault değil) önce onu açın.
 Program dijital olarak imzalı değildir; Windows "bilinmeyen yayıncı" uyarısı gösterebilir.
 
+### Güncelleme
+
+Kurulu program günde bir kez yeni sürüm arar ve bulursa bir şerit gösterir. **Güncelle** kurulum dosyasını indirir, sürümün
+sağlamasıyla karşılaştırır, programı kapatır, kurar ve yeniden açar. Bağlı sürücüler önce ayrılır. Kurulumsuz sürüm yalnızca
+sürüm sayfasını açar. Günlük aramayı *Diğer işlemler* menüsünden kapatabilirsiniz.
+
+### Windows diskleri
+
+Kenar çubuğunda *Windows diskleri* altından bir disk seçin. Okumayı ve yazmayı Windows'un kendisi yapar. Var olan dosyanın
+üzerine yazılmaz; aynı adlı yeni dosya numara alır. Silinenler Geri Dönüşüm Kutusu'na gider, kutusu olmayan sürücülerde
+kalıcı silinir; hangisi olduğu soruda yazar. Program yönetici olarak çalıştığı için Windows'un ve programların klasörleri,
+kullanıcı profilleri ve sistem dosyaları buradan değiştirilemez. Harfi olmayan bölümler salt okunurdur. Eşitleme ve fotoğraf
+toplama yalnızca dosya içeriğini alır, "internetten indirildi" işaretini almaz.
+
 ### Araçlar
 
-**Araçlar** düğmesi (Ctrl+T) seçili klasörde, seçim yoksa açık klasörde çalışır. Hiçbir araç Mac diskine yazmaz.
+**Araçlar** düğmesi (Ctrl+T) seçili klasörde, seçim yoksa açık klasörde çalışır. Hiçbir araç diske yazmaz.
 
 - **Fotoğraf ve videoları topla:** hepsini yıl ve ay klasörlerine kopyalar. Çekim tarihi fotoğrafın içinden okunur; videolarda
   ve tarihi olmayan fotoğraflarda dosya tarihi kullanılır. Zaten alınmış fotoğraf yeniden kopyalanmaz. Fotoğraflar arşivinden

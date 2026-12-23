@@ -1,8 +1,10 @@
 // The setup window and entry point.
-// Switches: /uninstall, /quiet (no window; exit code 0 = done, 1 = error), /nodesktop
+// Switches: /uninstall, /quiet (no window; exit code 0 = done, 1 = error), /nodesktop,
+// /update <process id>: started by the program itself; waits for it to close, installs and opens it again
 using System;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Versioning;
@@ -15,7 +17,7 @@ using System.Windows.Media.Imaging;
 [assembly: AssemblyTitle(MacWinDiskBridge.Uygulama.Ad + " Setup")]
 [assembly: AssemblyProduct(MacWinDiskBridge.Uygulama.Ad)]
 [assembly: AssemblyInformationalVersion(MacWinDiskBridge.Uygulama.Surum)]
-[assembly: AssemblyVersion("0.8.1.0")]
+[assembly: AssemblyVersion("0.9.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MacWinDiskBridge.Setup
@@ -104,6 +106,24 @@ namespace MacWinDiskBridge.Setup
                 }, AskRemove));
         }
 
+        /// <summary>Installs without a question, because the user already chose it in the program. False: the window must
+        /// be shown, it explains what went wrong. The old version is then still installed.</summary>
+        public bool Update(int process)
+        {
+            try { using (var p = Process.GetProcessById(process)) p.WaitForExit(60000); }
+            catch (ArgumentException) { }           // it has closed already
+            bool done = false;
+            if (installer.IsDowngrade) return false;
+            Try(() =>
+            {
+                installer.Install(File.Exists(installer.DesktopLink));
+                done = true;
+                installer.Open(installer.Program);
+                Close();
+            }, AskInstall);
+            return done;
+        }
+
         void Try(Action work, Action again)
         {
             try { work(); }
@@ -139,7 +159,11 @@ namespace MacWinDiskBridge.Setup
                 catch (Exception) { return 1; }
             }
             bool tr = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "tr";
-            new Application().Run(new SetupWindow(installer, uninstall, tr));
+            var application = new Application();
+            var window = new SetupWindow(installer, uninstall, tr);
+            int at = Array.FindIndex(args, x => x.Equals("/update", StringComparison.OrdinalIgnoreCase)), process;
+            if (!uninstall && at >= 0 && at + 1 < args.Length && int.TryParse(args[at + 1], out process) && window.Update(process)) return 0;
+            application.Run(window);
             return 0;
         }
     }

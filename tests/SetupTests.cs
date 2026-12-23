@@ -94,6 +94,34 @@ static class SetupTests
             T("desktop shortcut is optional", !File.Exists(i.DesktopLink) && File.Exists(i.StartLink));
             T("no leftover files", Directory.GetFiles(i.Folder).Length == 3);
 
+            // An update started by the program
+            string opened = null;
+            i.Open = f => opened = f;
+            Directory.CreateDirectory(i.UpdateFolder);
+            i.Self = Path.Combine(i.UpdateFolder, "MacWinDiskBridge-Setup.exe");
+            File.Copy(setup, i.Self);
+            File.WriteAllText(i.Program, "old version");
+            var closing = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "ping.exe"), "-n 3 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true });
+            bool updated = new SetupWindow(i, false, false).Update(closing.Id);
+            T("update waits for the program, replaces it and opens it", updated && closing.HasExited && opened == i.Program && SameFile(app, i.Program) && SameFile(setup, i.Uninstaller));
+            T("update does not add a desktop shortcut", !File.Exists(i.DesktopLink));
+            opened = null;
+            SetupWindow stuck;
+            using (File.Open(i.Program, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                stuck = new SetupWindow(i, false, false);
+                T("update: a program still in use is explained, not replaced", !stuck.Update(closing.Id) && opened == null && Text((FrameworkElement)stuck.Content, "Heading") == "The program is open");
+            }
+            Click((FrameworkElement)stuck.Content, "Go");
+            T("update: trying again completes it", opened == i.Program);
+            using (var k = hive.OpenSubKey(key, true)) k.SetValue("DisplayVersion", "99.0.0");
+            opened = null;
+            T("update never installs an older version by itself", !new SetupWindow(i, false, false).Update(closing.Id) && opened == null);
+            i.Uninstall();
+            T("removal also deletes a downloaded update", !Directory.Exists(i.Folder));
+            i.Self = setup;
+            i.Install(false);
+
             // A harmless Windows program stands in for the running one.
             File.Copy(Path.Combine(Environment.SystemDirectory, "ping.exe"), i.Program, true);
             var p = Process.Start(new ProcessStartInfo(i.Program, "-n 60 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true });

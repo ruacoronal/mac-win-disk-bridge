@@ -57,6 +57,7 @@ static class Screenshots
         KurtarmaKaydi.Klasor = KurtarmaKaydi.EskiKlasor = Path.Combine(gecici, "recovery");
         Dil.Ingilizce = true;
         Ayarlar.Yaz("theme", "light");
+        Ayarlar.Yaz("updates", false);
         Pencere.DiskKancasi = () => new List<DiskBilgisi>
         {
             new DiskBilgisi { No = 1, Model = "Portable SSD", Boyut = 1000204886016, Mac = "APFS", Usb = true },

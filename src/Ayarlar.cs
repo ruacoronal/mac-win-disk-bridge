@@ -9,7 +9,7 @@ namespace MacWinDiskBridge
     public static class Uygulama
     {
         public const string Ad = "Mac+Win Disk Bridge";
-        public const string Surum = "0.8.1";
+        public const string Surum = "0.9.0";
     }
 
     public static class Ayarlar

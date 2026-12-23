@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Versioning;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -367,19 +368,23 @@ static partial class WindowTests
 
         // New versions
         int asked = 0;
+        Ayarlar.Yaz("updates", false);
         Guncelleme.Getir = () => { asked++; return "[{\"tag_name\": \"v99.1.0\"},{\"tag_name\":\"v0.1.0\"}]"; };
         await Call("SurumDenetle");
-        T("the internet is not used unless turned on", asked == 0);
+        T("the internet is not used when turned off", asked == 0);
         Ayarlar.Yaz("updates", true);
         await Call("SurumDenetle");
         await Call("SurumDenetle");
-        T("at most one check a day, and the new version is shown", asked == 1 && Strip.Contains("99.1.0"));
+        T("at most one check a day, and the new version is shown", asked == 1 && NewStrip.Contains("99.1.0"));
         asked = 0;
         Guncelleme.Getir = () => { asked++; throw new IOException(); };
         T("a failed check is not repeated the same day", Guncelleme.Denetle(new DateTime(2030, 1, 1)) == null
             && Guncelleme.Denetle(new DateTime(2030, 1, 1)) == null && asked == 1);
         T("versions are compared as numbers", Guncelleme.Yeni("{\"tag_name\":\"v0.10.0\"}", "0.9.1") == "0.10.0" &&
             Guncelleme.Yeni("{\"tag_name\":\"v0.9.0\"}", "0.9.1") == null && Guncelleme.Yeni("<html>", "0.9.1") == null);
+
+        await Updates(work);
+        await WindowsDisks(Path.Combine(work, "windows"));
 
         // Closing
         var tray = new FakeTray();
@@ -411,6 +416,94 @@ static partial class WindowTests
     }
 
     static string extras;
+
+    static string NewStrip { get { return ((UIElement)root.FindName("YeniSerit")).Visibility == Visibility.Visible ? ((TextBlock)root.FindName("YeniMetin")).Text : ""; } }
+
+    /// <summary>The network and the installed folder are replaced; the setup file is the real one, but is never started.</summary>
+    static async Task Updates(string work)
+    {
+        string here = AppDomain.CurrentDomain.BaseDirectory, now = Uygulama.Surum;
+        byte[] setup = File.ReadAllBytes(Path.Combine(here, "MacWinDiskBridge-Setup.exe")), sent = setup;
+        string hash;
+        using (var h = System.Security.Cryptography.SHA256.Create()) hash = BitConverter.ToString(h.ComputeHash(setup)).Replace("-", "").ToLowerInvariant();
+        string sums = new string('0', 64) + "  MacWinDiskBridge.exe\r\n" + hash + "  MacWinDiskBridge-Setup.exe\r\n";
+        string good = "https://release-assets.githubusercontent.com/x?name=", storage = good;
+        var visited = new List<string>();
+        Guncelleme.Klasor = Path.Combine(work, "Program Files", "MacWinDiskBridge");
+        Guncelleme.Iste = u =>
+        {
+            visited.Add(u.AbsoluteUri);
+            string name = u.AbsoluteUri.Substring(u.AbsoluteUri.LastIndexOfAny(new[] { '/', '=' }) + 1);
+            if (u.Host == "github.com") return new Guncelleme.Yanit { Yeni = new Uri(storage + name) };
+            byte[] b = name == "SHA256SUMS.txt" ? Encoding.ASCII.GetBytes(sums) : sent;
+            return new Guncelleme.Yanit { Govde = new MemoryStream(b), Boyut = b.Length };
+        };
+        string folder = Path.Combine(Guncelleme.Klasor, "update");
+        Func<string, string> get = v => { try { return Guncelleme.Indir(v, CancellationToken.None, (x, y) => { }); } catch (DiskHatasi e) { return "refused: " + e.Message; } };
+        Func<string, bool> refused = why => { string r = get(now); return r.StartsWith("refused: ") && r.Contains(why) && !Directory.Exists(folder); };
+
+        string file = get(now);
+        T("update: a matching setup file is accepted", file == Path.Combine(folder, "MacWinDiskBridge-Setup.exe") && File.ReadAllBytes(file).SequenceEqual(setup));
+        T("update: only the release of that version is asked for", visited[0] == "https://github.com/ruacoronal/mac-win-disk-bridge/releases/download/v" + now + "/SHA256SUMS.txt");
+        sent = (byte[])setup.Clone();
+        sent[sent.Length / 2] ^= 1;
+        T("update: one changed bit is refused, the file is deleted", refused("could not be verified"));
+        sent = setup.Take(setup.Length - 1).ToArray();
+        T("update: an incomplete file is refused", refused("could not be verified"));
+        sent = setup;
+        string all = sums;
+        sums = new string('0', 64) + "  MacWinDiskBridge.exe\r\n";
+        T("update: without a checksum nothing is accepted", refused("could not be verified"));
+        sums = hash + "  evil-MacWinDiskBridge-Setup.exe\n" + hash + "  MacWinDiskBridge-Setup.exe.txt\n";
+        T("update: the checksum of another file does not count", refused("could not be verified"));
+        sums = new string('x', 1 << 17);
+        T("update: an oversized checksum file is refused", refused("larger than expected"));
+        sums = all;
+        T("update: a setup file of another version is refused", get("99.1.0").Contains("could not be verified") && !Directory.Exists(folder));
+        foreach (string bad in new[] { "http://release-assets.githubusercontent.com/", "https://example.com/", "https://githubusercontent.com.example.com/",
+            "https://evilgithubusercontent.com/", "https://github.com@example.com/", "https://release-assets.githubusercontent.com:8443/", "file:///C:/" })
+        {
+            storage = bad;
+            visited.Clear();
+            T("update: not followed to " + bad, refused("unexpected address") && visited.Count == 1);
+        }
+        storage = "https://github.com/loop/";
+        T("update: endless redirects end", refused("Could not connect"));
+        storage = good;
+        var stop = new CancellationTokenSource();
+        bool stopped = false;
+        try { Guncelleme.Indir(now, stop.Token, (x, y) => stop.Cancel()); } catch (OperationCanceledException) { stopped = true; }
+        T("update: canceling leaves no file", stopped && !Directory.Exists(folder));
+
+        // In the window. A copy that was not installed only opens the web page.
+        string started = null;
+        Guncelleme.Baslat = (f, arg) => started = f + "|" + arg;
+        Guncelleme.Calisan = Path.Combine(work, "MacWinDiskBridge.exe");
+        T("update: a copy that is not installed does not replace itself", !Guncelleme.Kurulu);
+        Guncelleme.Calisan = Path.Combine(Guncelleme.Klasor, "MacWinDiskBridge.exe");
+        await Call("SurumBildir", now);
+        T("update: the button is offered", NewStrip.Contains(now) && (string)((Button)root.FindName("Guncelle")).Content == "Update");
+        var said = new List<string>();
+        var before = Pencere.SoruKancasi;
+        Pencere.SoruKancasi = (t, m) => { said.Add(t + "|" + m); return true; };
+        sent = new byte[100];
+        await Call("Guncelle");
+        T("update: a failure is shown and the program stays open", said.Count == 1 && said[0].Contains("could not be verified") && Field("kurulacak") == null && started == null);
+        said.Clear();
+        Guncelleme.Getir = () => "[]";
+        await Call("SurumAra");
+        T("update: asking says when there is none", said.Count == 1 && said[0].Contains("up to date"));
+        said.Clear();
+        Guncelleme.Getir = () => { throw new System.Net.WebException(); };
+        await Call("SurumAra");
+        T("update: asking says when there is no connection", said.Count == 1 && said[0].Contains("Could not connect"));
+        Pencere.SoruKancasi = before;
+        sent = setup;
+        Guncelleme.Kur(get(now));
+        T("update: the setup is told which process to wait for", started == file + "|/update " + System.Diagnostics.Process.GetCurrentProcess().Id);
+        Guncelleme.Temizle();
+        Draw(Path.Combine(work, "update.png"));
+    }
 
     static async Task Everything(string images, string apfs, string work)
     {

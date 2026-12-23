@@ -14,6 +14,7 @@ flowchart TD
     DAV --> W
     HFS --> S[Kaynak<br>disk or image, partitions]
     APFS --> S
+    V --> WIN[WindowsDiski<br>NTFS, FAT, exFAT through Windows]
 ```
 
 | File | Purpose |
@@ -31,7 +32,8 @@ flowchart TD
 | `Surucu.cs` | WebDAV server on localhost, drive letters, starting programs with normal rights, eject |
 | `Yukleme.cs` | Keeps the contents of a file that File Explorer could not add |
 | `Sinir.cs` | WebClient limits: raise, restore |
-| `Guncelleme.cs`, `Tepsi.cs` | Optional check for new versions, notification area icon |
+| `Guncelleme.cs`, `Tepsi.cs` | Finding, downloading and verifying updates; notification area icon |
+| `WindowsDiski.cs`, `PencereWin.cs` | Windows volumes through the Windows file system, protected folders, copying, Recycle Bin; their actions in the window |
 | `Kopyalayici.cs` | Copying to the PC, safe file names, verification |
 | `Hedef.cs` | Where a target folder really is. Refuses the drive letters of mounted Mac disks and folders that Windows cannot resolve; for a rescue copy also the source disk |
 | `Esitleme.cs`, `KurtarmaKopyasi.cs` | Sync to the PC, rescue copy with an error map |
@@ -73,6 +75,13 @@ guess about how they are encrypted were wrong, for example which number belongs 
 with wrong contents and without an error.
 
 PBKDF2, key unwrapping and AES-XTS are tested with published vectors. The encrypted images come from our own generator.
+
+## Updates
+
+The program cannot replace itself while it runs. It downloads the setup file, closes normally, and starts
+`setup /update <process id>` as its last step. The setup waits for that process, replaces the files one by one, each through a
+temporary file, and opens the program. If something fails, its window appears and explains it. `Installer.IsDowngrade` stops
+older versions. Draft releases are not in the public list, so users see a version only after it was published.
 
 ## DMG checksums
 
