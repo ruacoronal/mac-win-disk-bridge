@@ -15,7 +15,7 @@ using System.Windows.Media.Imaging;
 [assembly: AssemblyTitle(MacWinDiskBridge.Uygulama.Ad + " Setup")]
 [assembly: AssemblyProduct(MacWinDiskBridge.Uygulama.Ad)]
 [assembly: AssemblyInformationalVersion(MacWinDiskBridge.Uygulama.Surum)]
-[assembly: AssemblyVersion("0.6.1.0")]
+[assembly: AssemblyVersion("0.8.1.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MacWinDiskBridge.Setup
@@ -70,12 +70,15 @@ namespace MacWinDiskBridge.Setup
         void AskInstall()
         {
             string old = installer.Installed;
+            bool older = installer.IsDowngrade;
             Get<CheckBox>("DesktopBox").Content = L("Masaüstüne kısayol koy", "Add a desktop shortcut");
             Show(Uygulama.Ad + " " + Uygulama.Surum,
                 L("Mac disklerini (HFS+ ve APFS) Windows'ta açar. Beta sürümüdür: önemli dosyaların yedeği yoksa diske yazmayı açmayın.",
                   "Opens Mac disks (HFS+ and APFS) on Windows. This is a beta: do not enable writing to a disk without a backup.")
-                + (old == null ? "" : "\n" + L("Kurulu sürüm: ", "Installed version: ") + old),
-                L("Vazgeç", "Cancel"), old == null ? L("Kur", "Install") : L("Yenisini kur", "Replace"),
+                + (old == null ? "" : "\n" + L("Kurulu sürüm: ", "Installed version: ") + old)
+                + (!older ? "" : "\n\n" + L("Bu kurulum daha eski bir sürüm. Yarım kalmış bir disk yazmasını tamamlamak için yeni sürüm gerekebilir.",
+                    "This setup is an older version. Completing an interrupted disk write may need the newer one.")),
+                L("Vazgeç", "Cancel"), old == null ? L("Kur", "Install") : older ? L("Eskisini kur", "Install older") : L("Yenisini kur", "Replace"),
                 () => Try(() =>
                 {
                     installer.Install(Get<CheckBox>("DesktopBox").IsChecked == true);
@@ -128,6 +131,7 @@ namespace MacWinDiskBridge.Setup
             {
                 try
                 {
+                    if (!uninstall && installer.IsDowngrade && !has("/downgrade")) return 2;
                     if (!uninstall) installer.Install(!has("/nodesktop"));
                     else if (installer.Uninstall()) installer.FinishRemoval();
                     return 0;

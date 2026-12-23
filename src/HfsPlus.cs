@@ -53,6 +53,7 @@ namespace MacWinDiskBridge
         public string HamAd;            // diskteki ayrık biçimli ad
         public bool Bag;                // sabit bağ üzerinden ulaşıldı
         public string Tip = "";         // tür + yaratıcı kodu, 8 karakter
+        internal byte[] Finder;         // 32 baytlık Finder bilgisi; boşsa null
         public Catal Veri, KaynakCatali;
         public long Boyut;
         public Sikistirma Sikisik;
@@ -275,8 +276,23 @@ namespace MacWinDiskBridge
             Yukle();
         }
 
-        /// <summary>Birim başlığını ve ağaçları (yeniden) okur.</summary>
+        /// <summary>Birim başlığını ve ağaçları (yeniden) okur. Günlük uygulanınca birim açılamıyorsa günlük bırakılır:
+        /// birim, diskteki eski ama tutarlı olabilecek haliyle ve uyarıyla açılır.</summary>
         internal void Yukle()
+        {
+            bool gunluktenTamam = false;
+            try { YukleIc(true, ref gunluktenTamam); }
+            catch (DiskAyrildiHatasi) { throw; }
+            catch (DiskHatasi)
+            {
+                if (!gunluktenTamam) throw;
+                k.OkumaKatmaniSil(bolumBas, BolumBoyu);
+                gunluktenTamam = false;
+                YukleIc(false, ref gunluktenTamam);
+            }
+        }
+
+        void YukleIc(bool gunlugeBak, ref bool gunluktenTamam)
         {
             bas = bolumBas;
             Uyarilar.Clear();
@@ -293,13 +309,28 @@ namespace MacWinDiskBridge
             }
             if (!Coz.Imza(b, 0, "H+") && !Coz.Imza(b, 0, "HX"))
                 throw new DiskHatasi("Burada HFS+ birimi bulunamadı.");
-            oznitelik = Coz.U32(b, 4);
-            gunlukBlogu = Coz.U32(b, 12);
-            BlokBoyu = Coz.U32(b, 40);
-            ToplamBlok = Coz.U32(b, 44);
+            SonBaslik = b;
+            BaslikCoz(b);
             if (BlokBoyu < 512 || BlokBoyu > 1 << 28 || (BlokBoyu & (BlokBoyu - 1)) != 0)
                 throw new DiskHatasi("Birim başlığı bozuk (blok boyu geçersiz).");
             Boyut = BlokBoyu * ToplamBlok;
+            // Yalnızca okunan birimde bekleyen günlük bellekte tamamlanır; yazma bu durumda zaten açılmaz.
+            if (gunlugeBak && !k.YazmayaAcik(bolumBas) && GunlukBekliyor)
+            {
+                var l = Gunluk.Oku(this, gunlukBlogu * BlokBoyu);
+                try { if (l != null) k.OkumaKatmaniKoy(l.Select(x => new KeyValuePair<long, byte[]>(bas + x.Key, x.Value))); }
+                catch (OutOfMemoryException) { l = null; }
+                catch (DiskAyrildiHatasi) { throw; }
+                catch (DiskHatasi) { l = null; }        // diskin dışını gösteriyor
+                if (l != null)
+                {
+                    gunluktenTamam = true;
+                    b = k.Oku(bas + 1024, 512);
+                    if (!Coz.Imza(b, 0, "H+") && !Coz.Imza(b, 0, "HX") || Coz.U32(b, 40) != BlokBoyu || Coz.U32(b, 44) != ToplamBlok)
+                        throw new DiskHatasi("Birim başlığı bozuk (blok boyu geçersiz).");
+                    BaslikCoz(b);
+                }
+            }
 
             tasma = new BAgaci(CatalAc(3, 0, Catal.Oku(b, 192)), x =>
             {
@@ -333,20 +364,41 @@ namespace MacWinDiskBridge
                 if (x.Hi == 1) Ad = Duzelt(AdOku(x.B, x.Anahtar + 4));
                 break;
             }
-            if ((oznitelik & 1 << 13) != 0)
+            if ((oznitelik & 1 << 11) != 0)
+                Uyarilar.Add("Bu diske yazma yarım kalmış. Yazan bilgisayara takıp bu programda açınca tamamlanır. " +
+                    "O bilgisayar yoksa Mac'te İlk Yardım çalıştırın.");
+            else if ((oznitelik & 1 << 13) != 0)
             {
-                if (!GunlukTemiz())
+                if (gunluktenTamam)
+                    Uyarilar.Add("Disk Mac'ten düzgün çıkarılmamış. Son değişiklikler diskteki günlükten okundu; " +
+                        "diske bir şey yazılmadı. Yazmak için önce Mac'te güvenli çıkarın.");
+                else if (!GunlukTemiz())
                     Uyarilar.Add("Diskte tamamlanmamış günlük kaydı var: Mac'te güvenli " +
                         "çıkarılmamış. Son değişiklikler eksik veya hatalı olabilir.");
+                else if ((oznitelik & 1 << 8) == 0)     // 0.6.1'in yarım bıraktığı yazma da böyle görünür
+                    Uyarilar.Add("Disk düzgün çıkarılmamış veya bir yazma yarım kalmış. Mac'te İlk Yardım çalıştırın.");
             }
             else if ((oznitelik & 1 << 8) == 0)
                 Uyarilar.Add("Disk Mac'ten düzgün çıkarılmamış; bazı son değişiklikler " +
                     "eksik görünebilir.");
         }
 
+        /// <summary>Diskte olduğunu bildiğimiz son birim başlığı; yazma açılırken diskle karşılaştırılır.</summary>
+        internal byte[] SonBaslik;
+
         internal byte[] Ham(long konum, int uzunluk) { return k.Oku(bas + konum, uzunluk); }
         internal void HamYaz(long konum, byte[] b) { k.KatmanYaz(bas + konum, b); }
         internal bool OzelMi(string ad) { return ad == OzelDosya || ad == OzelKlasor; }
+
+        void BaslikCoz(byte[] b)
+        {
+            oznitelik = Coz.U32(b, 4);
+            gunlukBlogu = Coz.U32(b, 12);
+            BlokBoyu = Coz.U32(b, 40);
+            ToplamBlok = Coz.U32(b, 44);
+        }
+
+        internal bool GunlukBekliyor { get { return (oznitelik & 1 << 13) != 0 && !GunlukTemiz(); } }
 
         static string AdOku(byte[] b, int o)
         {
@@ -410,6 +462,10 @@ namespace MacWinDiskBridge
                 Ozel = Coz.U32(x.B, g + 44)
             };
             o.HamAd = o.Ad;
+            var f = Coz.Kes(x.B, g + 48, 32);
+            Array.Clear(f, 16, 8);      // belge no ve eklenme tarihi Finder bilgisinden sayılmaz
+            Array.Clear(f, 28, 4);
+            if (Array.Exists(f, y => y != 0)) o.Finder = f;
             if (z > 2082844800)
                 o.Degisme = new DateTime(1904, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(z);
             if (tur == 2)
@@ -563,6 +619,48 @@ namespace MacWinDiskBridge
                 if (cnid != Kok || !OzelMi(ham.Ad)) s.Add(Tamamla(ham));
             Sirala(s);
             return s;
+        }
+
+        // --- Mac'e özgü ek bilgiler ---
+
+        internal override List<EkVeri> EkVeriler(Oge o)
+        {
+            lock (Kilit)
+            {
+                var l = new List<EkVeri>();
+                bool sikisik = (o.Bayrak & Sikisik) != 0;
+                if (o.Finder != null) l.Add(new EkVeri { Ad = EkVeri.Finder, Veri = new BellekOkuyucu(o.Finder) });
+                if (!o.Klasor && !sikisik && o.KaynakCatali.Boyut > 0)
+                    l.Add(new EkVeri { Ad = EkVeri.Kaynak, Veri = CatalAc(o.Cnid, 0xFF, o.KaynakCatali) });
+                if (ozler == null) return l;
+                string ad = null;
+                Catal c = null;
+                Action bitir = () =>
+                {
+                    if (c != null) l.Add(new EkVeri { Ad = ad, Veri = new CatalOkuyucu(this, c.Boyut, c.Parcalar) });
+                    c = null;
+                };
+                foreach (var x in ozler.Ara(o.Cnid, 0))
+                {
+                    if (x.Hi != o.Cnid) break;
+                    uint tur = Coz.U32(x.B, x.Govde);
+                    if (tur == 0x30)            // önceki özniteliğin kalan parçaları
+                    {
+                        if (c != null) Catal.ParcaEkle(c.Parcalar, x.B, x.Govde + 8);
+                        continue;
+                    }
+                    bitir();
+                    ad = AdOku(x.B, x.Anahtar + 10);
+                    if (EkVeri.Onemsiz(ad) || ad == EkVeri.Finder || ad == EkVeri.Kaynak) continue;
+                    if (tur == 0x20) { c = Catal.Oku(x.B, x.Govde + 8); continue; }
+                    if (tur != 0x10) continue;
+                    uint boy = Coz.U32(x.B, x.Govde + 12);
+                    if (boy > x.Son - x.Govde - 16) throw new DiskHatasi("Kayıt beklenenden kısa (bozuk birim).");
+                    l.Add(new EkVeri { Ad = ad, Veri = new BellekOkuyucu(Coz.Kes(x.B, x.Govde + 16, (int)boy)) });
+                }
+                bitir();
+                return l;
+            }
         }
 
         // --- içerik ---

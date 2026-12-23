@@ -1,4 +1,4 @@
-// Installs, updates and removes in a temporary folder and a temporary registry key; the real system is not touched.
+// Installs, updates and removes in a temporary folder and a registry in a file; the real system is not touched.
 // The setup window is never shown: its page is laid out and drawn in memory.
 // Usage: SetupTests.exe <MacWinDiskBridge.exe> <MacWinDiskBridge-Setup.exe> <work folder>
 using System;
@@ -53,12 +53,18 @@ static class SetupTests
     {
         string app = Path.GetFullPath(a[0]), setup = Path.GetFullPath(a[1]), work = Path.GetFullPath(a[2]);
         string key = @"Software\MwdbTest-" + Guid.NewGuid().ToString("N");
+        var hive = PrivateHive.Open(Path.Combine(work, "registry.hiv"));
         foreach (var d in new[] { "Start ğ", "Desktop" }) Directory.CreateDirectory(Path.Combine(work, d));
         var i = new Installer
         {
             Folder = Path.Combine(work, "Program Files", "MacWinDiskBridge"), StartMenu = Path.Combine(work, "Start ğ"),
-            Desktop = Path.Combine(work, "Desktop"), Root = Registry.CurrentUser, UninstallKey = key, Self = setup
+            Desktop = Path.Combine(work, "Desktop"), Root = hive, UninstallKey = key, Self = setup,
+            Limits = new MacWinDiskBridge.WebClientSinir
+            {
+                Kok = hive, Hizmet = key + "-dav", Program = key + "-program", Isaret = @"Local\MwdbTest-limits"
+            }
         };
+        MacWinDiskBridge.Ayarlar.Klasor = Path.Combine(work, "settings");
         try
         {
             var real = new Installer();
@@ -67,18 +73,26 @@ static class SetupTests
 
             i.Install(true);
             T("program is copied", SameFile(app, i.Program));
+            T("command line tool is copied", SameFile(Path.Combine(Path.GetDirectoryName(app), "mwdb.exe"), i.Cli));
             T("uninstaller is copied", SameFile(setup, i.Uninstaller));
             T("shortcuts point to the program", Shortcut.Target(i.StartLink) == i.Program && Shortcut.Target(i.DesktopLink) == i.Program);
-            using (var k = Registry.CurrentUser.OpenSubKey(key))
+            using (var k = hive.OpenSubKey(key))
                 T("listed in Windows Settings", (string)k.GetValue("UninstallString") == "\"" + i.Uninstaller + "\" /uninstall" &&
                     (string)k.GetValue("DisplayName") == MacWinDiskBridge.Uygulama.Ad && (int)k.GetValue("EstimatedSize") > 100);
             T("installed version is known", i.Installed == MacWinDiskBridge.Uygulama.Surum);
+
+            T("same version is not older", !i.IsDowngrade);
+            using (var k = hive.OpenSubKey(key, true)) k.SetValue("DisplayVersion", "0.10.0");
+            T("an older setup is recognized", i.IsDowngrade);
+            var warn = (FrameworkElement)new SetupWindow(i, false, false).Content;
+            T("the window warns about it", Text(warn, "Body").Contains("older version") && (string)((Button)warn.FindName("Go")).Content == "Install older");
+            Draw(warn, Path.Combine(work, "older-en.png"));
 
             File.WriteAllText(i.Program, "old version");
             i.Install(false);
             T("update replaces the program", SameFile(app, i.Program));
             T("desktop shortcut is optional", !File.Exists(i.DesktopLink) && File.Exists(i.StartLink));
-            T("no leftover files", Directory.GetFiles(i.Folder).Length == 2);
+            T("no leftover files", Directory.GetFiles(i.Folder).Length == 3);
 
             // A harmless Windows program stands in for the running one.
             File.Copy(Path.Combine(Environment.SystemDirectory, "ping.exe"), i.Program, true);
@@ -92,11 +106,24 @@ static class SetupTests
             p.WaitForExit();
             Thread.Sleep(300);
 
+            // The same for the command line tool: a script may be using it.
+            File.Copy(app, i.Program, true);
+            using (File.Open(i.Cli, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                a1 = false;
+                try { i.Install(true); } catch (InUseException) { a1 = true; }
+                T("command line tool in use: nothing is changed", a1);
+            }
+
+            using (var k = hive.CreateSubKey(key + "-dav")) k.SetValue("FileSizeLimitInBytes", 50000000, RegistryValueKind.DWord);
+            i.Limits.Genislet();
             string foreign = Path.Combine(i.Folder, "someone else's file.txt");
             File.WriteAllText(foreign, "x");
             T("removal finishes at once from outside", !i.Uninstall());
+            using (var k = hive.OpenSubKey(key + "-dav"))
+                T("removal restores the WebClient limits", (int)k.GetValue("FileSizeLimitInBytes") == 50000000 && k.ValueCount == 1);
             T("only our files are removed", File.Exists(foreign) && Directory.GetFiles(i.Folder).Length == 1);
-            T("shortcuts and registry entry are gone", !File.Exists(i.StartLink) && Registry.CurrentUser.OpenSubKey(key) == null);
+            T("shortcuts and registry entry are gone", !File.Exists(i.StartLink) && hive.OpenSubKey(key) == null);
             File.Delete(foreign);
 
             i.Install(true);
@@ -134,7 +161,7 @@ static class SetupTests
             }
         }
         catch (Exception e) { failed++; Console.WriteLine(e); }
-        finally { Registry.CurrentUser.DeleteSubKeyTree(key, false); }
+        finally { hive.Dispose(); }
         Console.WriteLine(failed + " failures");
         return failed == 0 ? 0 : 1;
     }

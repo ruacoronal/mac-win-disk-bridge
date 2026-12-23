@@ -25,7 +25,7 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct(MacWinDiskBridge.Uygulama.Ad)]
 [assembly: AssemblyInformationalVersion(MacWinDiskBridge.Uygulama.Surum)]
 [assembly: AssemblyDescription("Mac (HFS+, APFS) disk access for Windows")]
-[assembly: AssemblyVersion("0.6.1.0")]
+[assembly: AssemblyVersion("0.8.1.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MacWinDiskBridge
@@ -35,7 +35,16 @@ namespace MacWinDiskBridge
         [STAThread]
         static void Main(string[] arg)
         {
-            SurucuHarfi.SinirGeriAl();      // önceki oturum beklenmedik biçimde kapandıysa
+            bool ilk;
+            var kilit = TekOrnek.Al(out ilk);
+            if (!ilk) { TekOrnek.Goster(arg.Length > 0 ? arg[0] : null); return; }
+            Calistir(arg);
+            GC.KeepAlive(kilit);
+        }
+
+        static void Calistir(string[] arg)
+        {
+            Pencere.Katman.Topla();
             var u = new Application();
             u.DispatcherUnhandledException += (s, e) =>
             {
@@ -46,8 +55,69 @@ namespace MacWinDiskBridge
         }
     }
 
-    public class Pencere : Window
+    /// <summary>İki kopya aynı diski, aynı kurtarma kayıtlarını ve aynı sürücü sınırlarını yönetmesin.</summary>
+    static class TekOrnek
     {
+        [DllImport("user32", CharSet = CharSet.Unicode)] static extern uint RegisterWindowMessageW(string ad);
+        [DllImport("user32")] static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+        [DllImport("user32")] static extern bool AllowSetForegroundWindow(int surec);
+
+        public static readonly uint Ileti = RegisterWindowMessageW("MacWinDiskBridge.Show");
+        static string Istek { get { return Path.Combine(Ayarlar.Klasor, "open.txt"); } }
+
+        public static Mutex Al(out bool ilk)
+        {
+            try { return new Mutex(false, @"Local\MacWinDiskBridge", out ilk); }
+            catch (UnauthorizedAccessException) { ilk = false; return null; }      // farklı yetkiyle çalışan ilk kopya
+        }
+
+        /// <summary>Açık olan pencereyi öne getirir; dosya verildiyse ona iletir.</summary>
+        public static void Goster(string dosya)
+        {
+            try
+            {
+                if (dosya != null)
+                {
+                    Directory.CreateDirectory(Ayarlar.Klasor);
+                    File.WriteAllText(Istek, Path.GetFullPath(dosya));
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            AllowSetForegroundWindow(-1);
+            PostMessageW(new IntPtr(0xFFFF), Ileti, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        public static string IstekAl()
+        {
+            try
+            {
+                if (!File.Exists(Istek)) return null;
+                string s = File.ReadAllText(Istek).Trim();
+                File.Delete(Istek);
+                return File.Exists(s) ? s : null;
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+    }
+
+    /// <summary>Başka bir disk açılırken bağlı kalan disk. Yazması kapalıdır: aynı anda tek yazıcı bulunur.</summary>
+    class Oturum
+    {
+        public Kaynak Kaynak;
+        public int DiskNo;
+        public List<Birim> Birimler;
+        public Konum Yer;
+        public ISurucu Surucu;
+        public List<KilitliBirim> Kilitliler;
+    }
+
+    public partial class Pencere : Window
+    {
+        /// <summary>Sürücü harfi arka ucu; testler sahtesini takar.</summary>
+        public static ISurucuKatmani Katman = new DavKatmani();
+        public static Func<ITepsi> TepsiKancasi;
         // Testler iletişim kutularını bunlarla değiştirir; null ise gerçek pencere açılır.
         public static Func<string, string, bool> SoruKancasi;       // (başlık, metin) -> onay
         public static Func<string, string, string> AdKancasi;       // (başlık, eski ad) -> yeni ad
@@ -90,8 +160,12 @@ namespace MacWinDiskBridge
         CancellationTokenSource iptal;
         TaskCompletionSource<bool> kartSonucu;
 
-        DavSunucu sunucu;
-        char harf;
+        ISurucu sunucu;
+        readonly List<Oturum> bekleyen = new List<Oturum>();        // arka planda salt okunur bağlı diskler
+        ITepsi tepsi;
+        bool cikis, uykudaKapandi, tepside;
+        string yeniSurum;
+        readonly List<string> yuklenemeyen = new List<string>();
         int gorulenDegisim, sonDegisim;
         CancellationTokenSource onizlemeIptal;
         int onizlemeNo;
@@ -134,7 +208,7 @@ namespace MacWinDiskBridge
                 CaptionHeight = 52, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0, 0, 0, 1),
                 CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false
             });
-            foreach (var x in new UIElement[] { geri, ileri, arama, Al<Button>("Kucult"), buyut, Al<Button>("Kapat"),
+            foreach (var x in new UIElement[] { geri, ileri, arama, Al<Button>("Kucult"), buyut, Al<Button>("Kapat"), Al<Button>("Suzgec"),
                 Al<Grid>("Perde") })
                 WindowChrome.SetIsHitTestVisibleInChrome(x, true);
 
@@ -152,6 +226,12 @@ namespace MacWinDiskBridge
             Al<Button>("Kapat").Click += (s, e) => Close();
             buyut.Click += (s, e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal
                 : WindowState.Maximized;
+            System.ComponentModel.PropertyChangedEventHandler karsitlik = (s, e) =>
+            {
+                if (e.PropertyName == "HighContrast") Tema.Uygula(kok.Resources);
+            };
+            SystemParameters.StaticPropertyChanged += karsitlik;
+            Closed += (s, e) => SystemParameters.StaticPropertyChanged -= karsitlik;
             StateChanged += (s, e) =>
             {
                 bool tam = WindowState == WindowState.Maximized;
@@ -170,10 +250,13 @@ namespace MacWinDiskBridge
                 Al<TextBlock>("AramaIpucu").Visibility = arama.Text == "" ? Visibility.Visible : Visibility.Collapsed;
                 ListeyiGoster(null);
             };
+            Al<Button>("Suzgec").Click += async (s, e) => await SuzgecleAra();
+            Al<Button>("BilgiPdf").Click += async (s, e) => await PdfGoster();
             indir.Click += async (s, e) => await Indir();
             ekle.Click += (s, e) => MenuAc(ekle, EkleMenusu());
             adlandir.Click += async (s, e) => await Adlandir();
             sil.Click += async (s, e) => await Sil();
+            Al<Button>("Araclar").Click += async (s, e) => await AraclariAc();
             surucu.Click += async (s, e) => { if (sunucu == null) await Bagla(); else await Ayir(); };
             yazma.Click += async (s, e) => await YazmayiDegistir();
             Al<Button>("BilgiDugmesi").Click += (s, e) => PaneliDegistir();
@@ -182,7 +265,7 @@ namespace MacWinDiskBridge
             diger.Click += (s, e) => MenuAc(diger, DigerMenusu());
             iptalDugme.Click += (s, e) => { if (iptal != null) iptal.Cancel(); };
             bosDugme.Click += async (s, e) => await ImajSec();
-            Al<Button>("SeritKapat").Click += (s, e) => SeritGoster(null);
+            Al<Button>("SeritKapat").Click += (s, e) => { yuklenemeyen.Clear(); SeritGoster(null); };
             kartTamam.Click += (s, e) => KartBitir(true);
             kartVazgec.Click += (s, e) => KartBitir(false);
 
@@ -209,11 +292,13 @@ namespace MacWinDiskBridge
             };
             liste.ContextMenu = new ContextMenu();      // olayın gelmesi için
             liste.SizeChanged += (s, e) => SutunlariSigdir();
+            kok.SizeChanged += (s, e) => { if (e.WidthChanged) CubuguSigdir(); };
             PreviewKeyDown += Kisayol;
             aygitSaati.Tick += async (s, e) =>
             {
                 aygitSaati.Stop();
                 if (Mesgul) { aygitSaati.Start(); return; }
+                await AygitDenetle();
                 DiskleriYenile();
                 if (kaynak == null) await MacDiskiniAc();
             };
@@ -222,7 +307,45 @@ namespace MacWinDiskBridge
             {
                 if (!string.IsNullOrEmpty(baslangic) && File.Exists(baslangic)) await ImajAc(baslangic);
                 else await MacDiskiniAc();
+                KalanlariBildir();
+                await SurumDenetle();
             };
+        }
+
+        async Task SurumDenetle()
+        {
+            string y = await Task.Run(() => Guncelleme.Denetle(DateTime.Today));
+            if (y == null) return;
+            yeniSurum = y;
+            string m = Dil.C("Yeni sürüm var: {0}. Diğer işlemler menüsünden sürüm sayfasını açabilirsiniz.", y);
+            SeriteEkle(m);
+        }
+
+        /// <summary>Şeritteki disk uyarısının yerine geçmez, altına eklenir.</summary>
+        void SeriteEkle(string m)
+        {
+            string eski = Al<Border>("Serit").Visibility == Visibility.Visible ? Al<TextBlock>("SeritMetin").Text + "\n" : "";
+            if (("\n" + eski).Contains("\n" + m + "\n")) return;
+            SeritGoster(eski + m);
+        }
+
+        /// <summary>Program yükleme sürerken kapandıysa kopyası geçici adıyla durur. Tek kopya olabileceği için silinmez.</summary>
+        void KalanlariBildir()
+        {
+            try
+            {
+                if (Directory.Exists(GelenGovde.Klasor) && Directory.EnumerateFiles(GelenGovde.Klasor, "*.part").Any())
+                    SeriteEkle(Dil.C("Yarıda kesilen yüklemelerden kalan dosyalar var, eksik olabilirler. Gerekmiyorsa silin: {0}", GelenGovde.Klasor));
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        static Task SurumSayfasi()
+        {
+            try { DosyaAc(Guncelleme.Sayfa); }
+            catch (DiskHatasi) { }
+            return Task.FromResult(0);
         }
 
         // --- pencere iletileri: dosya bırakma ve aygıt değişimi ---
@@ -243,8 +366,82 @@ namespace MacWinDiskBridge
             DragAcceptFiles(h, true);
         }
 
+        /// <summary>Çıkarılan veya yerine başkası takılan diskin eski tutamacıyla çalışmaya devam edilmez.</summary>
+        async Task AygitDenetle()
+        {
+            // Yanıt beklenirken başka disk açılmış veya bir işlem başlamış olabilir: o zaman dokunulmaz, sonra yeniden bakılır.
+            Func<bool> sonra = () =>
+            {
+                if (Mesgul) { aygitSaati.Stop(); aygitSaati.Start(); }
+                return Mesgul;
+            };
+            foreach (var o in bekleyen.Where(x => x.DiskNo >= 0).ToList())
+            {
+                if (await Task.Run(() => o.Kaynak.HalaAyni())) continue;
+                if (sonra()) return;
+                if (bekleyen.Contains(o)) await BekleyeniAyir(o);
+            }
+            var k = kaynak;
+            if (k == null || acikDisk < 0 || await Task.Run(() => k.HalaAyni()) || sonra()) return;
+            if (kaynak != k)
+            {
+                if (bekleyen.Any(o => o.Kaynak == k)) { aygitSaati.Stop(); aygitSaati.Start(); }     // arka plana geçti
+                return;
+            }
+            baglantiSaati.Stop();
+            var y = yazici;
+            if (y != null) y.Kapat();           // artık başka bir disk olabilir: bekleyen hiçbir şey yazılmaz
+            yazici = null;
+            if (sunucu != null) await Ayir(true);
+            if (kaynak != k || sonra()) return;
+            await DiskiKapat();
+            SeritGoster(Dil.C("Diskle bağlantı koptu.") + YuklenemeyenMetni("\n"));
+            if (tepside) tepsi.Haber(Dil.C("Diskle bağlantı koptu."));
+        }
+
+        /// <summary>Uykudan önce bekleyenler diske iner; disk bu arada başka yerde kullanılabilir diye yazma kapanır.
+        /// Süren yazma işlemi, yazıcı kapandığı için bir sonraki adımında durur. Windows en çok iki saniye bekler:
+        /// disk o sürede bitiremezse kapanma uyanınca tamamlanır ve ilk yazmadan önce başlık denetlenir.</summary>
+        void UykuOncesi()
+        {
+            var y = yazici;
+            if (y == null || y.Kapali) return;
+            uykudaKapandi = true;
+            Task.Run(() => SonYazmalar(y)).Wait(1500);
+        }
+
+        void UykuSonrasi()
+        {
+            if (uykudaKapandi)
+            {
+                uykudaKapandi = false;
+                if (!Mesgul) yazici = null;         // süren işlem bitince kendisi bırakır
+                DugmeleriAyarla();
+                string m = Dil.C("Uykudan sonra yazma kapatıldı. Yazma anahtarıyla yeniden açabilirsiniz.");
+                SeritGoster(m);
+                if (tepside) tepsi.Haber(m);
+            }
+            aygitSaati.Stop();
+            aygitSaati.Start();
+        }
+
+        async void OneGetir()
+        {
+            tepside = false;
+            if (tepsi != null) tepsi.Gizle();
+            Show();
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+            string dosya = TekOrnek.IstekAl();
+            if (dosya == null || Mesgul) return;
+            await ImajAc(dosya);
+        }
+
         IntPtr Ileti(IntPtr h, int m, IntPtr w, IntPtr l, ref bool tamam)
         {
+            if (m == (int)TekOrnek.Ileti) { OneGetir(); return IntPtr.Zero; }
+            if (m == 0x218 && w == new IntPtr(4)) UykuOncesi();         // güç: uyku başlıyor
+            if (m == 0x218 && w == new IntPtr(18)) UykuSonrasi();       // güç: uyanıldı
             if (m == 0x219) { aygitSaati.Stop(); aygitSaati.Start(); }      // aygıt takıldı/çıkarıldı
             if (m != 0x233) return IntPtr.Zero;
             tamam = true;
@@ -262,7 +459,8 @@ namespace MacWinDiskBridge
                 {
                     if (Mesgul || yer == null) return;
                     if (YazilabilirMi()) await MacaEkle(yollar.ToArray());
-                    else await Bildir(Dil.C(yer.B is HfsPlus ? "Dosya eklemek için önce Yazma anahtarını açın."
+                    else await Bildir(Dil.C(kaynak is DmgKaynagi ? "Sıkıştırılmış disk imajları salt okunurdur."
+                        : yer.B is HfsPlus ? "Dosya eklemek için önce Yazma anahtarını açın."
                         : "APFS diskleri salt okunur açılır; dosya eklenemez."), false);
                 }));
             return IntPtr.Zero;
@@ -278,6 +476,12 @@ namespace MacWinDiskBridge
             }
             bool ctrl = Keyboard.Modifiers == ModifierKeys.Control, alt = Keyboard.Modifiers == ModifierKeys.Alt;
             var tus = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (tus == Key.F && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+            {
+                e.Handled = true;
+                if (!Mesgul) await SuzgecleAra();
+                return;
+            }
             if (ctrl && tus == Key.F) { arama.Focus(); arama.SelectAll(); e.Handled = true; return; }
             if (arama.IsKeyboardFocused)
             {
@@ -290,6 +494,7 @@ namespace MacWinDiskBridge
             if (alt && tus == Key.Left || tus == Key.Back) is_ = tus == Key.Back ? (Func<Task>)UsteCik : GeriGit;
             else if (alt && tus == Key.Right) is_ = IleriGit;
             else if (tus == Key.Space && liste.IsKeyboardFocusWithin) is_ = () => { PaneliDegistir(); return Task.FromResult(0); };
+            else if (ctrl && tus == Key.T) is_ = AraclariAc;
             else if (tus == Key.F1) is_ = Hakkinda;
             else if (tus == Key.F5) is_ = TumunuYenile;
             else if (tus == Key.F2 && adlandir.IsEnabled) is_ = Adlandir;
@@ -306,7 +511,7 @@ namespace MacWinDiskBridge
         {
             Title = Uygulama.Ad + (kaynak == null ? "" : " - " + kaynak.Ad);
             indir.Content = Dil.C("Bilgisayara kopyala");
-            ekle.Content = Dil.C("Ekle");
+            CubuguSigdir();
             yazma.Content = Dil.C("Yazma");
             iptalDugme.Content = Dil.C("İptal");
             bosDugme.Content = Dil.C("Disk imajı aç…");
@@ -323,11 +528,21 @@ namespace MacWinDiskBridge
             Ipucu(diger, "Diğer işlemler");
             Ipucu(arama, "Yazınca bu klasörü süzer, Enter tüm diskte arar");
             Ipucu(Al<Button>("BilgiDugmesi"), "Bilgi paneli");
+            Ipucu(Al<Button>("Suzgec"), "Türe, boyuta ve tarihe göre ara");
+            Al<Button>("BilgiPdf").Content = Dil.C("İlk sayfayı göster");
+            Ipucu(Al<Button>("Kucult"), "Simge durumuna küçült");
+            Ipucu(buyut, "Ekranı kapla");
+            Ipucu(Al<Button>("Kapat"), "Kapat");
+            Ipucu(Al<Button>("SeritKapat"), "Bildirimi kapat");
+            Adlandir(diskler, "Diskler");
+            Adlandir(liste, "Dosyalar");
+            Adlandir(islemCubuk, "İlerleme");
+            Adlandir(Al<ProgressBar>("AlanCubuk"), "Kullanılan alan");
             Al<Button>("BilgiBoyut").Content = Dil.C("Klasör boyutunu hesapla");
             foreach (var x in new[] { "Tür", "Boyut", "Değiştirilme", "Yer" }) Al<TextBlock>("Bilgi" + Array.IndexOf(new[] { "Tür", "Boyut", "Değiştirilme", "Yer" }, x)).Text = Dil.C(x);
             SutunlariYaz();
             KenariYaz();
-            if (yer == null) BosGoster(null, null);
+            if (yer == null) BosDurum();
             else ListeyiGoster(null);
             DugmeleriAyarla();
             var bekleme = BilgiYaz();
@@ -336,6 +551,12 @@ namespace MacWinDiskBridge
         static void Ipucu(FrameworkElement x, string metin)
         {
             x.ToolTip = Dil.C(metin);
+            Adlandir(x, metin);
+        }
+
+        /// <summary>Ekran okuyucunun söylediği ad.</summary>
+        static void Adlandir(FrameworkElement x, string metin)
+        {
             System.Windows.Automation.AutomationProperties.SetName(x, Dil.C(metin));
         }
 
@@ -376,10 +597,13 @@ namespace MacWinDiskBridge
             {
                 foreach (var b in birimler)
                 {
-                    var k = new KenarOgesi { Ad = Satir.Goster(b.Ad), Alt = b.Tur, Simge = "\uE8B7", Birim = b };
+                    bool g = GoruntuMu(b);
+                    var k = new KenarOgesi { Ad = Satir.Goster(b.Ad), Alt = g ? Dil.C("Anlık görüntü") : b.Tur, Simge = g ? "\uE81C" : "\uE8B7", Birim = b };
                     if (yer != null && yer.B == b) secili = k;
                     l.Add(k);
                 }
+                foreach (var k in kilitliler)
+                    l.Add(new KenarOgesi { Ad = Satir.Goster(k.Ad), Alt = Dil.C("Kilitli, açmak için tıklayın"), Simge = "\uE72E", Kilitli = k });
             };
             var mac = diskListesi.Where(d => d.Mac != null).ToList();
             l.Add(new KenarOgesi { Baslik = true, Ad = Dil.C("MAC DİSKLERİ") });
@@ -387,11 +611,14 @@ namespace MacWinDiskBridge
             foreach (var d in mac)
             {
                 l.Add(DiskSatiri(d));
+                BagliEkle(l, d.No);
                 if (d.No == acikDisk) birimEkle();
             }
+            if (kaynak != null && acikDisk < 0 || bekleyen.Any(o => o.DiskNo < 0))
+                l.Add(new KenarOgesi { Baslik = true, Ad = Dil.C("DİSK İMAJI") });
+            BagliEkle(l, -1);
             if (kaynak != null && acikDisk < 0)
             {
-                l.Add(new KenarOgesi { Baslik = true, Ad = Dil.C("DİSK İMAJI") });
                 l.Add(new KenarOgesi { Ad = kaynak.Ad, Alt = Bicim.Boyut(kaynak.Boyut), Simge = "\uE958" });
                 birimEkle();
             }
@@ -400,12 +627,24 @@ namespace MacWinDiskBridge
             foreach (var d in baska)
             {
                 l.Add(DiskSatiri(d));
+                BagliEkle(l, d.No);
                 if (d.No == acikDisk) birimEkle();
             }
             secimSessiz = true;
             diskler.ItemsSource = l;
             diskler.SelectedItem = secili;
             secimSessiz = false;
+        }
+
+        /// <summary>Arka planda bağlı diskin satırı; seçilince o disk yeniden öne gelir.</summary>
+        void BagliEkle(List<KenarOgesi> l, int no)
+        {
+            foreach (var o in bekleyen.Where(x => x.DiskNo == no))
+                l.Add(new KenarOgesi
+                {
+                    Ad = Satir.Goster(no < 0 ? o.Kaynak.Ad : o.Yer.B.Ad), Simge = "\uE8CE", Oturum = o,
+                    Alt = Dil.C("{0}: olarak bağlı", o.Surucu.Harf) + "  ·  " + Dil.C("salt okunur")
+                });
         }
 
         static KenarOgesi DiskSatiri(DiskBilgisi d)
@@ -422,29 +661,30 @@ namespace MacWinDiskBridge
             var k = diskler.SelectedItem as KenarOgesi;
             if (k == null) return;
             if (k.Birim != null && !Mesgul) { await Git(KokKonumu(k.Birim), true); return; }
-            if (k.Disk != null && !Mesgul && k.Disk.No != acikDisk)
-            {
-                int no = k.Disk.No;
-                if (await Ayir()) { await DiskAc(no); return; }
-            }
+            if (k.Kilitli != null && !Mesgul) { await KilidiAc(k.Kilitli); return; }
+            if (k.Oturum != null && !Mesgul) { await OneAl(k.Oturum); return; }
+            if (k.Disk != null && !Mesgul && k.Disk.No != acikDisk) { await DiskAc(k.Disk.No); return; }
             KenariYaz();
         }
 
         // --- disk açma ---
 
-        Task MacDiskiniAc()
+        async Task MacDiskiniAc()
         {
-            if (kaynak != null || Mesgul) return Task.FromResult(0);
-            var d = diskListesi.FirstOrDefault(x => x.Mac == "HFS+") ?? diskListesi.FirstOrDefault(x => x.Mac != null);
-            return d == null ? Task.FromResult(0) : DiskAc(d.No);
+            if (kaynak != null || Mesgul) return;
+            var l = diskListesi.Where(x => x.Mac != null && !bekleyen.Any(o => o.DiskNo == x.No)).ToList();
+            var d = l.FirstOrDefault(x => x.Mac == "HFS+") ?? l.FirstOrDefault();
+            if (d == null) return;
+            await DiskAc(d.No);
+            if (kaynak != null && Ayarlar.Acik("automount", false)) await Bagla('\0', true);     // yazma kapalı: salt okunur
         }
 
         Task DiskAc(int no) { return Ac(() => new DiskKaynagi(no), no); }
-        public Task ImajAc(string dosya) { return Ac(() => new DosyaKaynagi(dosya), -1); }
+        public Task ImajAc(string dosya) { return Ac(() => Imaj.Ac(dosya), -1, dosya); }
 
         Task ImajSec()
         {
-            if (Mesgul || sunucu != null) return Task.FromResult(0);
+            if (Mesgul) return Task.FromResult(0);
             var d = new OpenFileDialog
             {
                 Title = Dil.C("Disk imajı seçin"),
@@ -456,8 +696,15 @@ namespace MacWinDiskBridge
         async Task DiskiKapat()
         {
             await YazmayiKapat();
-            if (kaynak != null) { kaynak.Dispose(); kaynak = null; }
+            Kapat(kaynak, birimler);
+            AlanlariBosalt();
+        }
+
+        void AlanlariBosalt()
+        {
+            kaynak = null;
             birimler = new List<Birim>();
+            kilitliler = new List<KilitliBirim>();
             icerik = new List<Oge>();
             yer = null;
             acikDisk = -1;
@@ -468,13 +715,72 @@ namespace MacWinDiskBridge
             MetinleriYaz();
         }
 
-        async Task Ac(Func<Kaynak> acici, int diskNo)
+        /// <summary>Açık disk bir harfe bağlıysa yazması bitirilip arka plana alınır, değilse kapatılır.
+        /// Gezgin o sırada sürücüye yazıyorsa sorulur; kullanıcı vazgeçerse false.</summary>
+        async Task<bool> DiskiBirak()
         {
-            if (Mesgul || sunucu != null) return;
-            await DiskiKapat();
+            if (sunucu == null) { await DiskiKapat(); return true; }
+            if (YazmaAcik && sunucu.AcikYazma && !await Onayla(Dil.C("Başka disk açılsın mı?"),
+                Dil.C("Sürücüde yazmak için açık bir dosya var.") + " " +
+                Dil.C("Açık dosyalardaki kaydedilmemiş değişiklikler kaybolur."), Dil.C("Yine de aç"))) return false;
+            await YazmayiKapat();
+            if (sunucu == null) return true;            // beklerken disk çıkarılmış
+            baglantiSaati.Stop();
+            bekleyen.Add(new Oturum { Kaynak = kaynak, DiskNo = acikDisk, Birimler = birimler, Yer = yer, Surucu = sunucu, Kilitliler = kilitliler });
+            sunucu = null;
+            AlanlariBosalt();
+            return true;
+        }
+
+        async Task OneAl(Oturum o)
+        {
+            if (Mesgul || !bekleyen.Contains(o)) return;
+            if (!await DiskiBirak()) { KenariYaz(); return; }
+            if (!bekleyen.Remove(o)) { KenariYaz(); return; }       // beklerken disk çıkarılmış
+            kaynak = o.Kaynak;
+            acikDisk = o.DiskNo;
+            birimler = o.Birimler;
+            kilitliler = o.Kilitliler;
+            sunucu = o.Surucu;
+            gorulenDegisim = sonDegisim = sunucu.Degisim;
+            baglantiSaati.Start();
+            Title = Uygulama.Ad + " - " + kaynak.Ad;
+            await Git(o.Yer, false);
+            DugmeleriAyarla();
+        }
+
+        /// <summary>Arka plandaki sürücü salt okunurdur; açık Gezgin penceresi dışında kaybedilecek bir şey yoktur.</summary>
+        async Task BekleyeniAyir(Oturum o)
+        {
+            await Yurut(Dil.C("Sürücü ayrılıyor…"), t =>
+            {
+                o.Surucu.Ayir(true);
+                o.Surucu.Dispose();
+                Kapat(o.Kaynak, o.Birimler);
+            }, null);
+            bekleyen.Remove(o);
+            KenariYaz();
+        }
+
+        Oturum Bekleyen(int diskNo, string dosya)
+        {
+            return bekleyen.FirstOrDefault(o => diskNo >= 0 ? o.DiskNo == diskNo : o.Kaynak is IImaj && dosya != null &&
+                string.Equals(Path.GetFullPath(((IImaj)o.Kaynak).Yol), Path.GetFullPath(dosya), StringComparison.OrdinalIgnoreCase));
+        }
+
+        async Task Ac(Func<Kaynak> acici, int diskNo, string dosya = null)
+        {
+            if (Mesgul) return;
+            var eski = Bekleyen(diskNo, dosya);         // aynı disk iki kez açılmaz: ikinci kopyanın yazması birinciyi bozardı
+            if (eski != null) { await OneAl(eski); return; }
+            var acik = kaynak as IImaj;
+            if (sunucu != null && acik != null && dosya != null &&
+                string.Equals(Path.GetFullPath(acik.Yol), Path.GetFullPath(dosya), StringComparison.OrdinalIgnoreCase)) return;
+            if (!await DiskiBirak()) { KenariYaz(); return; }
             acikDisk = diskNo;
             Kaynak yeni = null;
             var acilan = new List<Birim>();
+            var kilitli = new List<KilitliBirim>();
             var notlar = new List<string>();
             var mesaj = await Yurut(Dil.C("Disk açılıyor…"), t =>
             {
@@ -485,22 +791,23 @@ namespace MacWinDiskBridge
                     {
                         if (b.Tur == "APFS")
                         {
-                            acilan.AddRange(ApfsKap.BirimleriAc(yeni, b.Bas, b.Boyut, notlar));
+                            acilan.AddRange(ApfsKap.BirimleriAc(yeni, b.Bas, b.Boyut, notlar, kilitli));
                             continue;
                         }
-                        if (KurtarmaKaydi.Tamamla(yeni, b.Bas, b.Boyut))
+                        if (KurtarmaKaydi.Tamamla(yeni, b.Bas, b.Boyut, () => notlar.Add(Dil.C("Bu diskte yarım kalan bir yazma " +
+                            "tamamlanamadı; disk bu arada değişmiş olabilir. Yazmadan önce Mac'te İlk Yardım çalıştırın."))))
                             notlar.Add(Dil.C("Önceki oturumda yarım kalan yazma işlemi tamamlandı."));
                         acilan.Add(new HfsPlus(yeni, b.Bas, b.Boyut));
                     }
                     catch (DiskHatasi e) { notlar.Add(e.Message); }
-                if (acilan.Count == 0 && notlar.Count == 0)
+                if (acilan.Count == 0 && kilitli.Count == 0 && notlar.Count == 0)
                     notlar.Add(Dil.C("Bu diskte okunabilir Mac bölümü yok. Bulunan biçimler: {0}",
                         bolumler.Count == 0 ? "-" : string.Join(", ", bolumler.Select(b => Dil.C(b.Tur)).Distinct())));
             }, null);
             if (mesaj != null) notlar.Add(mesaj);
-            if (kapanacak || mesaj != null || acilan.Count == 0)
+            if (kapanacak || mesaj != null || acilan.Count + kilitli.Count == 0)
             {
-                if (yeni != null) yeni.Dispose();
+                Kapat(yeni, acilan);
                 acikDisk = -1;
                 KenariYaz();
                 BosGoster(Dil.C("Disk açılamadı"), string.Join("\n\n", notlar));
@@ -509,10 +816,16 @@ namespace MacWinDiskBridge
             }
             kaynak = yeni;
             birimler = acilan;
+            kilitliler = kilitli;
             foreach (var b in birimler) notlar.AddRange(b.Uyarilar.Select(x => Dil.C(x)));
+            if (yeni is DmgKaynagi) notlar.Add(Imaj.SinamaNotu("DMG") + " " + Dil.C("Önce Araçlar > Diski denetle ile sağlamasına bakın."));
             Title = Uygulama.Ad + " - " + yeni.Ad;
             if (notlar.Count > 0) SeritGoster(string.Join("\n", notlar));
-            await Git(KokKonumu(birimler[0]), false);
+            if (birimler.Count > 0) { await Git(KokKonumu(birimler[0]), false); return; }
+            KenariYaz();
+            BosDurum();
+            DugmeleriAyarla();
+            await KilidiAc(kilitliler[0]);
         }
 
         void BosGoster(string b, string metin)
@@ -725,13 +1038,15 @@ namespace MacWinDiskBridge
             ekle.IsEnabled = y;
             adlandir.IsEnabled = y && secili == 1;
             sil.IsEnabled = y && secili > 0;
-            yazma.IsEnabled = hazir && hfs;
+            yazma.IsEnabled = hazir && hfs && !(kaynak is DmgKaynagi);
+            Al<Button>("Suzgec").IsEnabled = hazir;
             yazma.IsChecked = YazmaAcik;
-            yazma.ToolTip = Dil.C(yer != null && !hfs ? "APFS diskleri salt okunur açılır"
+            yazma.ToolTip = Dil.C(kaynak is DmgKaynagi ? "Sıkıştırılmış disk imajları salt okunurdur." : yer != null && !hfs ? "APFS diskleri salt okunur açılır"
                 : YazmaAcik ? "Yazma açık" : "Salt okunur");
             surucu.IsEnabled = hazir;
-            surucu.Content = sunucu == null ? Dil.C("Sürücü olarak bağla") : Dil.C("{0}: sürücüsünü ayır", harf);
+            surucu.Content = sunucu == null ? Dil.C("Sürücü olarak bağla") : Dil.C("{0}: sürücüsünü ayır", sunucu.Harf);
             diger.IsEnabled = !Mesgul;
+            Al<Button>("Araclar").IsEnabled = !Mesgul;
             if (yer != null)
             {
                 int klasor = liste.Items.Cast<Satir>().Count(x => x.O.Klasor);
@@ -741,6 +1056,20 @@ namespace MacWinDiskBridge
                     : Dil.C("{0} klasör, {1} dosya", klasor, liste.Items.Count - klasor);
             }
             AlaniYaz();
+        }
+
+        /// <summary>Dar pencerede bütün düğmeler görünür kalsın diye ikisinin yazısı kalkar.</summary>
+        void CubuguSigdir()
+        {
+            bool dar = kok.ActualWidth > 0 && kok.ActualWidth < 1060;
+            var araclar = Al<Button>("Araclar");
+            foreach (var x in new[] { new { D = ekle, Ad = "Ekle" }, new { D = araclar, Ad = "Araçlar" } })
+            {
+                x.D.Content = dar ? null : Dil.C(x.Ad);
+                x.D.ToolTip = dar ? Dil.C(x.Ad) : null;
+                x.D.Padding = new Thickness(dar ? 9 : 11, 0, dar ? 9 : 11, 0);
+                Adlandir(x.D, x.Ad);
+            }
         }
 
         void AlaniYaz()
@@ -796,16 +1125,18 @@ namespace MacWinDiskBridge
             islemCubuk.Value = Math.Max(0, Math.Min(1000, s.Bayt * 1000.0 / toplam));
             islemMetin.Text = Satir.Goster(sonYol);
             islemSag.Text = Dil.C("{0} dosya, {1} / {2}", s.Dosya, Bicim.Boyut(s.Bayt), Bicim.Boyut(toplam)) +
-                "   %" + (int)islemCubuk.Value / 10;
+                "   " + Dil.Yuzde((int)islemCubuk.Value / 10);
         }
 
         Task KopyaOzeti(string mesaj, Sonuc s)
         {
             var r = new StringBuilder(Dil.C("{0} dosya kopyalandı ({1}).", s.Dosya, Bicim.Boyut(s.Bayt)));
+            if (s.EkDosya > 0) r.Append(" " + Dil.C("{0} öğenin Mac bilgisi \"._\" dosyasına kaydedildi.", s.EkDosya));
             if (s.Dogrulanan > 0) r.Append(" " + Dil.C("{0} dosya SHA-256 ile doğrulandı.", s.Dogrulanan));
             if (s.Ayni > 0) r.Append(" " + Dil.C("{0} dosya hedefte zaten vardı.", s.Ayni));
             Dok(r, Dil.C("Atlananlar"), s.Atlanan);
             Dok(r, Dil.C("Kopyalanamayanlar"), s.Hatalar);
+            Dok(r, Dil.C("Kopyalandı, ancak Mac'e özgü ek bilgisi alınmadı"), s.EkKayip);
             return Kart(mesaj ?? Dil.C("Kopyalama bitti"), r.ToString(), mesaj != null || s.Hatalar.Count > 0, null, false, null);
         }
 
@@ -825,10 +1156,12 @@ namespace MacWinDiskBridge
             if (k != null) k.TrySetResult(sonuc);
         }
 
-        /// <summary>vazgec null ise yalnızca bilgi verir. ad verilirse metin kutusu gösterir.</summary>
-        async Task<bool> Kart(string baslikMetni, string metin, bool uyari, string tamam, bool vazgecVar, string ad)
+        /// <summary>vazgecVar false ise yalnızca bilgi verir. ad verilirse metin kutusu, icerik verilirse o öğe gösterilir.</summary>
+        async Task<bool> Kart(string baslikMetni, string metin, bool uyari, string tamam, bool vazgecVar, string ad,
+            FrameworkElement icerik = null, UIElement odak = null, double en = 440)
         {
-            if (ad == null && SoruKancasi != null) return SoruKancasi(baslikMetni, metin);
+            if (icerik != null && IcerikKancasi != null) return await IcerikKancasi(baslikMetni, icerik);
+            if (ad == null && icerik == null && SoruKancasi != null) return SoruKancasi(baslikMetni, metin);
             await kutuSirasi.WaitAsync();
             try
             {
@@ -836,10 +1169,14 @@ namespace MacWinDiskBridge
                 Al<TextBlock>("KartMetin").Text = metin;
                 Al<TextBlock>("KartMetin").Visibility = metin == "" ? Visibility.Collapsed : Visibility.Visible;
                 var simge = Al<TextBlock>("KartSimge");
-                simge.Text = uyari ? "\uE7BA" : ad != null ? "\uE8AC" : vazgecVar ? "\uE897" : "\uE73E";
+                simge.Text = uyari ? "\uE7BA" : icerik is PasswordBox ? "\uE72E" : icerik != null ? "\uE946" : ad != null ? "\uE8AC" : vazgecVar ? "\uE897" : "\uE73E";
                 simge.SetResourceReference(TextBlock.ForegroundProperty, uyari ? "Uyari" : "Vurgu");
                 kartKutu.Visibility = ad == null ? Visibility.Collapsed : Visibility.Visible;
                 kartKutu.Text = ad ?? "";
+                Al<Border>("Kart").Width = en;
+                var yuva = Al<ContentControl>("KartIcerik");
+                yuva.Content = icerik;
+                yuva.Visibility = icerik == null ? Visibility.Collapsed : Visibility.Visible;
                 kartTamam.Content = tamam ?? Dil.C("Tamam");
                 bool tehlike = tamam == Dil.C("Kalıcı olarak sil");
                 kartTamam.SetResourceReference(BackgroundProperty, tehlike ? "Tehlike" : "Vurgu");
@@ -854,7 +1191,8 @@ namespace MacWinDiskBridge
                 perde.Visibility = Visibility.Visible;
                 perde.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(130)));
                 perde.UpdateLayout();
-                if (ad != null)
+                if (odak != null) odak.Focus();
+                else if (ad != null)
                 {
                     kartKutu.Focus();
                     int n = Path.GetFileNameWithoutExtension(ad.Trim('.')).Length;
@@ -864,6 +1202,7 @@ namespace MacWinDiskBridge
                 else kartTamam.Focus();
                 bool s = await kartSonucu.Task;
                 perde.Visibility = Visibility.Collapsed;
+                yuva.Content = null;
                 liste.Focus();
                 return s;
             }
@@ -884,8 +1223,16 @@ namespace MacWinDiskBridge
             return await Kart(baslikMetni, "", false, tamam, true, ad) ? kartKutu.Text.Trim() : null;
         }
 
+        /// <summary>Hedef seçilmeden önce: Mac disklerine bağlı harfler hedef olamaz.</summary>
+        void HarfleriBildir()
+        {
+            var l = bekleyen.Select(o => o.Surucu).Concat(sunucu == null ? new ISurucu[0] : new[] { sunucu });
+            HedefYeri.MacHarfleri = string.Concat(l.Select(x => char.ToUpperInvariant(x.Harf)));
+        }
+
         string KlasorSec(string b)
         {
+            HarfleriBildir();
             return KlasorKancasi != null ? KlasorKancasi(b)
                 : KlasorPenceresi.Sec(new WindowInteropHelper(this).Handle, b);
         }
@@ -921,6 +1268,14 @@ namespace MacWinDiskBridge
             return m;
         }
 
+        /// <summary>Başlangıçta kapalı olan seçenek.</summary>
+        static void SecenekEkle(ContextMenu m, string ayar, string ad)
+        {
+            bool acik = Ayarlar.Acik(ayar, false);
+            MenuEkle(m, acik ? "\uE73A" : "\uE739", Dil.C(ad), true,
+                () => { Ayarlar.Yaz(ayar, !acik); return Task.FromResult(0); });
+        }
+
         ContextMenu DigerMenusu()
         {
             var m = new ContextMenu();
@@ -929,10 +1284,19 @@ namespace MacWinDiskBridge
             if (sunucu != null) MenuEkle(m, "\uE8B7", Dil.C("Sürücüyü Gezgin'de aç"), true, GezgindeAc);
             else MenuEkle(m, "\uEDA2", Dil.C("Başka harfle bağla…"), surucu.IsEnabled, HarfleBagla);
             MenuEkle(m, "\uF847", Dil.C("Güvenle çıkar"), kaynak != null && d != null && d.Usb, Cikar);
-            MenuEkle(m, "\uE8E5", Dil.C("Disk imajı aç…"), sunucu == null, ImajSec);
+            MenuEkle(m, "\uE8E5", Dil.C("Disk imajı aç…"), true, ImajSec);
+            if (SaklananVar()) MenuEkle(m, "\uE8B7", Dil.C("Eklenemeyen dosyaların klasörünü aç"), true, SaklananlariAc);
             bool dogrula = Ayarlar.Acik("verify", true);
             MenuEkle(m, dogrula ? "\uE73A" : "\uE739", Dil.C("Kopyaları doğrula (SHA-256)"), true,
                 () => { Ayarlar.Yaz("verify", !dogrula); return Task.FromResult(0); });
+            bool ek = Ayarlar.Acik("appledouble", false);
+            MenuEkle(m, ek ? "\uE73A" : "\uE739", Dil.C("Mac bilgilerini de kopyala (._ dosyaları)"), true,
+                () => { Ayarlar.Yaz("appledouble", !ek); return Task.FromResult(0); });
+            SecenekEkle(m, "automount", "Diski kendiliğinden bağla (salt okunur)");
+            SecenekEkle(m, "tray", "Kapatınca sürücüler bağlı kalsın");
+            SecenekEkle(m, "updates", "Yeni sürümleri denetle (günde bir, internet)");
+            MenuEkle(m, "\uE774", yeniSurum == null ? Dil.C("Sürüm sayfasını aç")
+                : Dil.C("Sürüm sayfasını aç (yeni: {0})", yeniSurum), true, SurumSayfasi);
             MenuEkle(m, "\uE946", Dil.C("Hakkında ve kısayollar"), true, Hakkinda);
             return m;
         }
@@ -943,6 +1307,7 @@ namespace MacWinDiskBridge
             var s = Secilenler();
             if (s.Count == 1 && (s[0].Klasor || !s[0].Sembolik && GeciciAcma.Acilabilir(s[0].Ad))) MenuEkle(m, "\uE8B7", Dil.C("Aç"), true, SecileneGir);
             MenuEkle(m, "\uE896", Dil.C("Bilgisayara kopyala"), indir.IsEnabled, Indir);
+            if (s.Count == 1 && s[0].Klasor) MenuEkle(m, "\uE895", Dil.C("Klasörü bilgisayara eşitle…"), true, Esitle);
             if (!YazmaAcik) return m;
             MenuEkle(m, "\uE8F4", Dil.C("Yeni klasör"), ekle.IsEnabled, YeniKlasor);
             MenuEkle(m, "\uE8AC", Dil.C("Yeniden adlandır"), adlandir.IsEnabled, Adlandir);
@@ -971,7 +1336,8 @@ namespace MacWinDiskBridge
             long toplam = 0;
             var mesaj = await Yurut(Dil.C("Boyut hesaplanıyor…"), t =>
             {
-                k = new Kopyalayici(birim, t, y => sonYol = y) { Dogrula = dogrula };
+                HedefYeri.Denetle(hedef, -1);
+                k = new Kopyalayici(birim, t, y => sonYol = y) { Dogrula = dogrula, EkBilgi = Ayarlar.Acik("appledouble", false) };
                 long n = k.BoyutHesapla(ogeler), bos = BosYer(hedef);
                 if (n > bos && !Directory.EnumerateFileSystemEntries(hedef).Any())
                     throw new DiskHatasi(Dil.C("Hedefte yeterli yer yok. Gereken: {0}, boş: {1}.",
@@ -979,7 +1345,9 @@ namespace MacWinDiskBridge
                 toplam = Math.Max(1, n);
                 k.Kopyala(ogeler, hedef);
             }, () => { if (k != null) Ilerleme(k.Sonuc, toplam, sonYol); });
-            if (!kapanacak) await KopyaOzeti(mesaj, k.Sonuc);
+            if (kapanacak) return;
+            if (k == null) { await Bildir(mesaj, true); return; }       // hedef kabul edilmedi
+            await KopyaOzeti(mesaj, k.Sonuc);
         }
 
         // --- arama, bilgi paneli, dosya açma ---
@@ -991,22 +1359,27 @@ namespace MacWinDiskBridge
             return y == "" ? "/" : y;
         }
 
-        async Task TumDiskteAra()
+        Task TumDiskteAra()
         {
             string metin = arama.Text.Trim();
-            if (metin == "" || yer == null) return;
+            return metin == "" ? Task.FromResult(0) : Ara(new AramaSuzgeci { Metin = metin });
+        }
+
+        async Task Ara(AramaSuzgeci suzgec)
+        {
+            if (yer == null || Mesgul) return;
             var diskKoku = KokKonumu(yer.B);
             List<Bulunan> l = null;
             int okunamayan = 0, n = 0;
             string son = "";
             var mesaj = await Yurut(Dil.C("Tüm diskte aranıyor…"),
-                t => l = DiskArama.Ara(diskKoku, metin, t, (a, y) => { n = a; son = y; }, out okunamayan),
+                t => l = DiskArama.Ara(diskKoku, suzgec, t, (a, y) => { n = a; son = y; }, out okunamayan),
                 () => { islemMetin.Text = Dil.C("Tüm diskte aranıyor…") + "  " + Satir.Goster(son); islemSag.Text = Dil.C("{0} sonuç", n); });
             if (kapanacak) return;
             if (mesaj != null) { await Bildir(mesaj, true); return; }
             await Git(new Konum
             {
-                B = diskKoku.B, Ust = diskKoku, Ad = Dil.C("Sonuçlar: {0}", metin), Kilitli = true, Aranan = metin, Sonuclar = l
+                B = diskKoku.B, Ust = diskKoku, Ad = Dil.C("Sonuçlar: {0}", suzgec.Ozet()), Kilitli = true, Sonuclar = l
             }, true);
             if (l.Count >= DiskArama.Sinir) SeritGoster(Dil.C("İlk {0} sonuç gösteriliyor. Daha belirli bir ad yazın.", DiskArama.Sinir));
             else if (okunamayan > 0) SeritGoster(Dil.C("{0} klasör okunamadığı için aranmadı.", okunamayan));
@@ -1043,6 +1416,7 @@ namespace MacWinDiskBridge
             var not = Al<TextBlock>("BilgiNot");
             resim.Source = null;
             metin.Text = "";
+            Al<Button>("BilgiPdf").Visibility = Visibility.Collapsed;
             Al<Border>("BilgiMetinKutusu").Visibility = not.Visibility = resim.Visibility = Visibility.Collapsed;
             Al<TextBlock>("BilgiAd").Text = x.Ad;
             Al<TextBlock>("BilgiTur").Text = x.Tur;
@@ -1060,6 +1434,15 @@ namespace MacWinDiskBridge
             try { z = await Task.Run(() => Onizleme.Uret(b, o, t)); }
             catch (Exception) { return; }               // iptal veya bu arada kapanan disk
             if (no != onizlemeNo) return;
+            OnizlemeGoster(z);
+        }
+
+        void OnizlemeGoster(Onizleme z)
+        {
+            var resim = Al<Image>("BilgiResim");
+            var metin = Al<TextBlock>("BilgiMetin");
+            var not = Al<TextBlock>("BilgiNot");
+            Al<Button>("BilgiPdf").Visibility = z.PdfVar ? Visibility.Visible : Visibility.Collapsed;
             if (z.Resim != null) { resim.Source = z.Resim; resim.Visibility = Visibility.Visible; }
             if (z.Metin != null) { metin.Text = z.Metin; Al<Border>("BilgiMetinKutusu").Visibility = Visibility.Visible; }
             if (z.Not != null) { not.Text = Dil.C(z.Not); not.Visibility = Visibility.Visible; }
@@ -1110,7 +1493,8 @@ namespace MacWinDiskBridge
                 Dil.C("Kısayollar") + "\n" +
                 "Ctrl+F  " + Dil.C("Ara") + "   ·   Enter  " + Dil.C("Aç") + "   ·   Backspace  " + Dil.C("Üst klasör") + "\n" +
                 "Space  " + Dil.C("Bilgi paneli") + "   ·   F2  " + Dil.C("Yeniden adlandır") + "   ·   Del  " + Dil.C("Sil") + "\n" +
-                "Alt+←/→  " + Dil.C("Geri / ileri") + "   ·   F5  " + Dil.C("Yenile");
+                "Alt+←/→  " + Dil.C("Geri / ileri") + "   ·   F5  " + Dil.C("Yenile") + "\n" +
+                "Ctrl+Shift+F  " + Dil.C("Türe, boyuta ve tarihe göre ara") + "   ·   Ctrl+T  " + Dil.C("Araçlar");
             if (!await Kart(Uygulama.Ad, m, false, Dil.C("Tanılama bilgisini kopyala"), true, null)) return;
             try { Clipboard.SetText(Tanilama()); }
             catch (ExternalException) { return; }       // pano başka programda
@@ -1129,7 +1513,7 @@ namespace MacWinDiskBridge
                 r.AppendLine("Disk " + d.No + ": " + Bicim.Boyut(d.Boyut) + ", USB: " + d.Usb + ", Mac: " + (d.Mac ?? "-"));
             foreach (var b in birimler)
                 r.AppendLine("Volume: " + b.Tur + ", " + Bicim.Boyut(b.Boyut) + ", warnings: " + b.Uyarilar.Count);
-            r.AppendLine("Writing: " + YazmaAcik + ", mounted: " + (sunucu != null));
+            r.AppendLine("Writing: " + YazmaAcik + ", mounted: " + (bekleyen.Count + (sunucu != null ? 1 : 0)));
             return r.ToString();
         }
 
@@ -1160,9 +1544,12 @@ namespace MacWinDiskBridge
         async Task YazmayiDegistir()
         {
             yazma.IsChecked = YazmaAcik;        // anahtar yalnızca gerçek duruma göre oynar
-            if (Mesgul || yer == null || !(yer.B is HfsPlus)) return;
+            if (Mesgul || yer == null || !(yer.B is HfsPlus) || kaynak is DmgKaynagi) return;
             if (yazici != null)
             {
+                if (sunucu != null && YazmaAcik && sunucu.AcikYazma && !await Onayla(Dil.C("Yazma kapatılsın mı?"),
+                    Dil.C("Sürücüde yazmak için açık bir dosya var.") + " " +
+                    Dil.C("Açık dosyalardaki kaydedilmemiş değişiklikler kaybolur."), Dil.C("Yine de kapat")) || Mesgul) return;
                 await YazmayiKapat();
                 DugmeleriAyarla();
                 return;
@@ -1226,7 +1613,7 @@ namespace MacWinDiskBridge
             long toplam = 0;
             var mesaj = await Yurut(Dil.C("Boyut hesaplanıyor…"), t =>
             {
-                k = new MacaKopyalayici(y, t, x => sonYol = x);
+                k = new MacaKopyalayici(y, t, x => sonYol = x, Ayarlar.Acik("verify", true));
                 long n = k.BoyutHesapla(yollar);
                 if (n > y.KullanilabilirBayt && !yollar.Any(x => VarMi(y, hedef, Path.GetFileName(x))))
                     throw new DiskHatasi(Dil.C("Hedefte yeterli yer yok. Gereken: {0}, boş: {1}.",
@@ -1296,54 +1683,70 @@ namespace MacWinDiskBridge
         }
 
         /// <summary>Tek tıkla bağlar: boş harfi kendisi seçer ve Gezgin'i açar.</summary>
-        Task Bagla() { return Bagla('\0'); }
+        Task Bagla() { return Bagla('\0', false); }
 
-        async Task Bagla(char istenen)
+        async Task Bagla(char istenen, bool sessiz)
         {
             if (Mesgul || yer == null || sunucu != null) return;
             var birim = yer.B;
-            DavSunucu yeni = null;
-            char h = '\0';
+            ISurucu yeni = null;
             var mesaj = await Yurut(Dil.C("Sürücü bağlanıyor…"), t =>
             {
-                var acik = SurucuHarfi.Baglantilar();
-                SurucuHarfi.OluleriKaldir(acik);
-                SurucuHarfi.SinirGenislet(acik);
-                if (SurucuHarfi.YoneticiMi()) SurucuHarfi.HizmetiBaslat();
-                var harfler = SurucuHarfi.BosHarfler(acik);
-                if (HarfKancasi != null) istenen = HarfKancasi(harfler);
-                if (istenen != '\0') harfler = new List<char> { istenen };
-                yeni = new DavSunucu(birim, () =>
+                if (HarfKancasi != null) istenen = HarfKancasi(Katman.BosHarfler());
+                yeni = Katman.Bagla(birim, () =>
                 {
                     var y = yazici;
                     return y != null && y.Birim == birim ? y : null;
-                });
-                try { h = SurucuHarfi.Bagla(harfler, yeni.Unc); }
-                catch { yeni.Dispose(); SurucuHarfi.SinirGeriAl(); throw; }
+                }, istenen);
             }, null);
             if (mesaj != null) { await Bildir(mesaj, true); return; }
             sunucu = yeni;
-            harf = h;
-            Ayarlar.Yaz("drive", h.ToString());
+            Ayarlar.Yaz("drive", yeni.Harf.ToString());
             gorulenDegisim = sonDegisim = 0;
-            sunucu.Hata += m => Dispatcher.BeginInvoke(new Action(() => YazmaHatasi(m)));
+            sunucu.Hata += m => Dispatcher.BeginInvoke(new Action(() => { if (sunucu == yeni) YazmaHatasi(m); }));
+            sunucu.Yuklenemedi += m => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                yuklenemeyen.Add(m);
+                SeritGoster(YuklenemeyenMetni(""));
+                if (tepside) tepsi.Haber(m);
+            }));
             baglantiSaati.Start();
             DugmeleriAyarla();
             if (kapanacak) { Close(); return; }
-            GezginAc(h);
+            if (!sessiz) GezginAc(yeni.Harf);
+        }
+
+        /// <summary>Gezgin'den eklenemeyen son dosyalar ve saklandıkları yer; yoksa boş metin.</summary>
+        string YuklenemeyenMetni(string once)
+        {
+            return yuklenemeyen.Count == 0 ? "" : once + Dil.C("Gezgin'den eklenemeyen dosyalar: {0}", yuklenemeyen.Count) + "\n" +
+                string.Join("\n", yuklenemeyen.Skip(Math.Max(0, yuklenemeyen.Count - 5)));
+        }
+
+        static bool SaklananVar()
+        {
+            try { return Directory.Exists(GelenGovde.Klasor) && Directory.EnumerateFiles(GelenGovde.Klasor).Any(); }
+            catch (Exception) { return false; }
+        }
+
+        static Task SaklananlariAc()
+        {
+            try { DosyaAc(GelenGovde.Klasor); }
+            catch (DiskHatasi) { }
+            return Task.FromResult(0);
         }
 
         async Task HarfleBagla()
         {
             List<char> l = null;
-            if (await Yurut(Dil.C("Sürücü bağlanıyor…"), t => l = SurucuHarfi.BosHarfler(), null) != null || l == null) return;
+            if (await Yurut(Dil.C("Sürücü bağlanıyor…"), t => l = Katman.BosHarfler(), null) != null || l == null) return;
             char h = await HarfSec(l.OrderBy(x => x).ToList());
-            if (h != '\0') await Bagla(h);
+            if (h != '\0') await Bagla(h, false);
         }
 
         Task GezgindeAc()
         {
-            if (sunucu != null) GezginAc(harf);
+            if (sunucu != null) GezginAc(sunucu.Harf);
             return Task.FromResult(0);
         }
 
@@ -1355,17 +1758,17 @@ namespace MacWinDiskBridge
             var s = sunucu;
             bool ayrildi = false;
             string metin = Dil.C("Sürücü ayrılıyor…");
-            await Yurut(metin, t => ayrildi = SurucuHarfi.Ayir(harf, zorla), null);
+            await Yurut(metin, t => ayrildi = s.Ayir(zorla), null);
             if (!ayrildi && !zorla)
             {
                 // Yalnızca açık bir Gezgin penceresi varsa kaybedilecek bir şey yoktur; sorulmaz.
-                if (s.AcikYazma && !await Onayla(Dil.C("{0}: sürücüsü yine de ayrılsın mı?", harf),
+                if (s.AcikYazma && !await Onayla(Dil.C("{0}: sürücüsü yine de ayrılsın mı?", s.Harf),
                     Dil.C("Sürücüde yazmak için açık bir dosya var.") + " " +
                     Dil.C("Açık dosyalardaki kaydedilmemiş değişiklikler kaybolur."), Dil.C("Yine de ayır"))) return false;
-                await Yurut(metin, t => SurucuHarfi.Ayir(harf, true), null);
+                await Yurut(metin, t => s.Ayir(true), null);
             }
             baglantiSaati.Stop();
-            await Yurut(metin, t => { s.Dispose(); SurucuHarfi.SinirGeriAl(); }, null);
+            await Yurut(metin, t => s.Dispose(), null);
             sunucu = null;
             await Tazele();
             DugmeleriAyarla();
@@ -1377,12 +1780,15 @@ namespace MacWinDiskBridge
         {
             if (sunucu == null || !baglantiSaati.IsEnabled) return;
             baglantiSaati.Stop();
+            if (tepside) tepsi.Haber(m);
             while (Mesgul) await Task.Delay(100);
             await Ayir(true);
             await Bildir(m, true);
-            var dosya = kaynak as DosyaKaynagi;
+            var dosya = kaynak as IImaj;
             if (acikDisk >= 0) await DiskAc(acikDisk);
             else if (dosya != null) await ImajAc(dosya.Yol);
+            // Diski yeniden açmak şeridi temizler; saklanan dosyaların yeri kaybolmasın.
+            if (yuklenemeyen.Count > 0) SeriteEkle(YuklenemeyenMetni(""));
         }
 
         /// <summary>Gezgin'deki değişiklikler durulunca pencereyi tazeler.</summary>
@@ -1402,11 +1808,18 @@ namespace MacWinDiskBridge
             if (Mesgul || yer == null) return;
             var birim = yer.B;
             string son = Dil.C("Disk denetleniyor…");
-            var mesaj = await Yurut(son, t => birim.Denetle(t, x => son = Dil.C(x)), () => islemMetin.Text = son);
+            var dmg = kaynak as DmgKaynagi;
+            int tutan = 0;
+            var mesaj = await Yurut(son, t =>
+            {
+                if (dmg != null) tutan = dmg.Dogrula(t, x => son = Dil.C(x));
+                birim.Denetle(t, x => son = Dil.C(x));
+            }, () => islemMetin.Text = son);
             if (kapanacak) return;
             await Kart(mesaj == null ? Dil.C("Disk yapısı sağlam") : Dil.C("Denetim tamamlanamadı"),
-                mesaj ?? Dil.C("Dosya ve klasör kayıtlarında sorun bulunmadı. Diske hiçbir şey yazılmadı."),
-                mesaj != null, null, false, null);
+                mesaj ?? Dil.C("Dosya ve klasör kayıtlarında sorun bulunmadı. Diske hiçbir şey yazılmadı.") +
+                    (dmg == null ? "" : "\n\n" + (dmg.Eksigi(tutan) ?? Dil.C("DMG'nin bütün sağlamaları tuttu."))),
+                mesaj != null || dmg != null && dmg.Eksigi(tutan) != null, null, false, null);
         }
 
         async Task Cikar()
@@ -1432,7 +1845,24 @@ namespace MacWinDiskBridge
             }
         }
 
-        async void AyirVeKapat() { if (await Ayir()) Close(); }
+        async void AyirVeKapat()
+        {
+            if (!await Ayir()) { cikis = false; return; }
+            foreach (var o in bekleyen.ToList()) await BekleyeniAyir(o);
+            Close();
+        }
+
+        /// <summary>Pencere gizlenir, sürücüler bağlı kalır; bildirim alanındaki simge geri getirir.</summary>
+        void TepsiyeAl()
+        {
+            if (tepsi == null)
+                tepsi = TepsiKancasi != null ? TepsiKancasi() : new Tepsi(OneGetir, () => { OneGetir(); cikis = true; Close(); });
+            var harfler = bekleyen.Select(o => o.Surucu).Concat(sunucu == null ? new ISurucu[0] : new[] { sunucu });
+            string metin = Dil.C("Bağlı sürücüler: {0}", string.Join(", ", harfler.Select(x => x.Harf + ":").OrderBy(x => x)));
+            tepsi.Goster(metin, Dil.C("Pencereyi aç"), Dil.C("Sürücüleri ayır ve kapat"));
+            tepside = true;
+            Hide();
+        }
 
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
@@ -1440,13 +1870,15 @@ namespace MacWinDiskBridge
             if (Mesgul)
             {
                 e.Cancel = true;
+                cikis = false;
                 if (iptal != null && !kapanacak) KapanmayiSor();
             }
-            else if (sunucu != null)
+            else if (sunucu != null || bekleyen.Count > 0)
             {
                 e.Cancel = true;
+                bool gizle = !cikis && !kapanacak && Ayarlar.Acik("tray", false);
                 kapanacak = false;
-                AyirVeKapat();
+                if (gizle) TepsiyeAl(); else AyirVeKapat();
             }
             base.OnClosing(e);
         }
@@ -1457,11 +1889,13 @@ namespace MacWinDiskBridge
             aygitSaati.Stop();
             if (onizlemeIptal != null) onizlemeIptal.Cancel();
             GeciciAcma.Temizle();
+            if (tepsi != null) tepsi.Dispose();
             if (sunucu != null) sunucu.Dispose();
+            foreach (var o in bekleyen) { o.Surucu.Dispose(); Kapat(o.Kaynak, o.Birimler); }
             var y = yazici;
             yazici = null;
             string hata = y == null ? null : SonYazmalar(y);
-            if (kaynak != null) kaynak.Dispose();
+            Kapat(kaynak, birimler);
             if (hata != null && SoruKancasi == null)
                 MessageBox.Show(hata, Uygulama.Ad, MessageBoxButton.OK, MessageBoxImage.Warning);
             base.OnClosed(e);

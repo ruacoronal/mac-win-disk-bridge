@@ -7,7 +7,8 @@ Issues and pull requests are welcome in English or Turkish.
 1. **Results from real disks.** Which macOS version formatted the disk, HFS+ or APFS, and what worked. Add the text from
    *More actions > About and shortcuts > Copy diagnostics*. It contains no file or disk names.
 2. After writing to HFS+, the result of First Aid on a Mac. Use a disk you can afford to lose.
-3. Small sample images that contain no personal files.
+3. Whether a FileVault volume, a snapshot or a DMG made by macOS opens. Never send the password.
+4. Small sample images that contain no personal files.
 
 Never attach an image or a screenshot of a disk with private data.
 

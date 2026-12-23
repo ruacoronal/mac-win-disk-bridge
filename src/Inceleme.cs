@@ -12,14 +12,13 @@ using Microsoft.Win32.SafeHandles;
 namespace MacWinDiskBridge
 {
     /// <summary>Gezilen klasör ve üstündekiler.</summary>
-    class Konum
+    public class Konum
     {
         public Birim B;
         public uint Cnid;
         public string Ad;
         public bool Kilitli;        // sabit bağ, Time Machine veya arama sonucu: değiştirilemez
         public Konum Ust;
-        public string Aranan;       // arama sonuçları ise aranan metin
         public List<Bulunan> Sonuclar;
 
         public string Yol { get { return Ust == null ? "" : Ust.Yol + "/" + Ad; } }
@@ -34,18 +33,57 @@ namespace MacWinDiskBridge
         }
     }
 
-    class Bulunan
+    public class Bulunan
     {
         public Oge O;
         public Konum Yer;           // öğenin bulunduğu klasör
     }
 
-    static class DiskArama
+    /// <summary>Aramayı tür, boyut ve tarihe göre daraltır. Boş alanlar sınır koymaz.</summary>
+    public class AramaSuzgeci
+    {
+        public string Metin = "";
+        /// <summary>DosyaTuru.Ad veya "Klasör".</summary>
+        public string Tur { get; set; }
+        public long EnAz { get; set; }
+        public long EnCok { get; set; }
+        /// <summary>Değişme tarihi sınırları, UTC.</summary>
+        public DateTime? Sonra { get; set; }
+        public DateTime? Once { get; set; }
+
+        public AramaSuzgeci() { EnCok = long.MaxValue; }
+
+        public bool Dar { get { return Tur != null || EnAz > 0 || EnCok < long.MaxValue || Sonra != null || Once != null; } }
+
+        /// <summary>Sonuç sayfasının başlığı.</summary>
+        public string Ozet()
+        {
+            var l = new List<string>();
+            if (Metin != "") l.Add(Metin);
+            if (Tur != null) l.Add(Dil.C(Tur));
+            if (EnAz > 0) l.Add("≥ " + Bicim.Boyut(EnAz));
+            if (EnCok < long.MaxValue) l.Add("≤ " + Bicim.Boyut(EnCok));
+            if (Sonra != null) l.Add("≥ " + Sonra.Value.ToLocalTime().ToString("d", Dil.Kultur));
+            if (Once != null) l.Add("< " + Once.Value.ToLocalTime().ToString("d", Dil.Kultur));
+            return string.Join(", ", l);
+        }
+
+        public bool Uyar(Oge o)
+        {
+            if (Metin != "" && o.Ad.IndexOf(Metin, StringComparison.CurrentCultureIgnoreCase) < 0) return false;
+            if (Tur != null && (o.Klasor ? "Klasör" : o.Sembolik ? "Bağlantı" : DosyaTuru.Bul(o.Ad).Ad) != Tur) return false;
+            if ((EnAz > 0 || EnCok < long.MaxValue) && (o.Klasor || o.Sembolik || o.Boyut < EnAz || o.Boyut > EnCok)) return false;
+            if (Sonra != null && !(o.Degisme >= Sonra) || Once != null && !(o.Degisme < Once)) return false;
+            return true;
+        }
+    }
+
+    public static class DiskArama
     {
         public const int Sinir = 2000;
 
-        /// <summary>Adında metin geçen öğeleri bulur. Okunamayan klasörler atlanır ve sayılır.</summary>
-        public static List<Bulunan> Ara(Konum kok, string metin, CancellationToken iptal, Action<int, string> ilerleme,
+        /// <summary>Süzgece uyan öğeleri bulur. Okunamayan klasörler atlanır ve sayılır.</summary>
+        public static List<Bulunan> Ara(Konum kok, AramaSuzgeci suzgec, CancellationToken iptal, Action<int, string> ilerleme,
             out int okunamayan)
         {
             var s = new List<Bulunan>();
@@ -64,7 +102,7 @@ namespace MacWinDiskBridge
                 foreach (var o in l)
                 {
                     iptal.ThrowIfCancellationRequested();
-                    if (s.Count < Sinir && o.Ad.IndexOf(metin, StringComparison.CurrentCultureIgnoreCase) >= 0)
+                    if (s.Count < Sinir && suzgec.Uyar(o))
                         s.Add(new Bulunan { O = o, Yer = k });
                     if (o.Klasor && gezilen.Add(o.Cnid)) sira.Enqueue(k.Alt(o));
                 }
@@ -77,9 +115,11 @@ namespace MacWinDiskBridge
     {
         public ImageSource Resim;
         public string Metin, Not;
+        /// <summary>PDF yalnızca istenince çizilir: seçmek, dosyayı yönetici yetkisiyle çözmeye yetmemeli.</summary>
+        public bool PdfVar;
 
         const long ResimSinir = 80 << 20;
-        const int MetinSinir = 32 << 10;
+        const int MetinSinir = 32 << 10, PlistSinir = 8 << 20;
         const long PikselSinir = 200000000;     // küçük dosyada dev resim: belleği doldurmasın
 
         /// <summary>Arka planda çalışır; içeriği yalnızca okur.</summary>
@@ -92,19 +132,41 @@ namespace MacWinDiskBridge
                 if (t.Ad == "Görsel")
                     return o.Boyut > ResimSinir ? new Onizleme { Not = Dil.C("Dosya önizleme için çok büyük.") }
                         : new Onizleme { Resim = ResimAc(Oku(b, o, o.Boyut, iptal)) };
+                if (t.Ad == "PDF belgesi")
+                    return o.Boyut > ResimSinir ? new Onizleme { Not = Dil.C("Dosya önizleme için çok büyük.") } : new Onizleme { PdfVar = true };
+                if (t.Ad == "Video" || t.Ad == "Ses") return new Onizleme { Metin = MedyaBilgisi.Al((k, n) => Oku(b, o, k, n, iptal), o.Boyut) };
+                if (o.Boyut <= PlistSinir && o.Ad.EndsWith(".plist", StringComparison.OrdinalIgnoreCase) && IkiliPlist.Mi(Oku(b, o, 8, iptal)))
+                    return new Onizleme { Metin = IkiliPlist.Metin(Oku(b, o, o.Boyut, iptal)) };
                 if (t.Ad == "Metin" || t.Ad == "Kod")
                     return new Onizleme { Metin = MetinAc(Oku(b, o, Math.Min(o.Boyut, MetinSinir), iptal), o.Boyut > MetinSinir) };
             }
             catch (OperationCanceledException) { throw; }
             catch (DiskHatasi e) { return new Onizleme { Not = e.Message }; }
-            catch (Exception) { return new Onizleme { Not = Dil.C("Bu dosya önizlenemiyor.") }; }  // bozuk veya çözücüsü olmayan resim
+            catch (Exception)                           // bozuk veya çözücüsü olmayan resim
+            {
+                bool heic = o.Ad.EndsWith(".heic", StringComparison.OrdinalIgnoreCase) || o.Ad.EndsWith(".heif", StringComparison.OrdinalIgnoreCase);
+                return new Onizleme { Not = Dil.C(heic ? "Bu fotoğraf açılamadı. HEIC için Windows'ta HEIF ve HEVC uzantıları kurulu olmalı."
+                    : "Bu dosya önizlenemiyor.") };
+            }
             return new Onizleme();
         }
 
-        static byte[] Oku(Birim b, Oge o, long boy, CancellationToken iptal)
+        /// <summary>PDF'in ilk sayfası; kullanıcı isteyince çağrılır.</summary>
+        public static Onizleme Pdf(Birim b, Oge o, CancellationToken iptal)
+        {
+            try { return new Onizleme { Resim = ResimAc(PdfSayfasi.Ciz(Oku(b, o, o.Boyut, iptal), 720, iptal)) }; }
+            catch (OperationCanceledException) { throw; }
+            catch (DiskHatasi e) { return new Onizleme { Not = e.Message }; }
+            catch (Exception) { return new Onizleme { Not = Dil.C("Bu dosya önizlenemiyor.") }; }  // bozuk, parolalı veya Windows'ta bileşen yok
+        }
+
+        static byte[] Oku(Birim b, Oge o, long boy, CancellationToken iptal) { return Oku(b, o, 0, boy, iptal); }
+
+        static byte[] Oku(Birim b, Oge o, long bas, long boy, CancellationToken iptal)
         {
             var m = new MemoryStream();
-            foreach (var p in b.Icerik(o, 0, boy))
+            if (bas >= o.Boyut) return new byte[0];
+            foreach (var p in b.Icerik(o, bas, boy))
             {
                 iptal.ThrowIfCancellationRequested();
                 m.Write(p, 0, p.Length);

@@ -1,0 +1,67 @@
+name: Check against macOS
+
+# Images made by macOS are read on Windows; images written on Windows are checked by Apple's own fsck_hfs.
+# Works only on image files made in the job. Started by hand, because it needs two macOS machines.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  make:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Make images with hdiutil
+        run: bash tests/macos/make_images.sh images
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-images
+          path: images/
+          if-no-files-found: error
+
+  windows:
+    needs: make
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-images
+          path: images
+      - name: Build
+        shell: cmd
+        run: build.cmd
+      - name: Read the images and write to the HFS+ ones
+        shell: powershell
+        run: .\tests\macos\run-windows.ps1 images
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-images
+          path: images/written/
+          if-no-files-found: error
+
+  check:
+    needs: windows
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-images
+          path: written
+      - name: fsck_hfs and comparison of the contents
+        run: bash tests/macos/check_images.sh written

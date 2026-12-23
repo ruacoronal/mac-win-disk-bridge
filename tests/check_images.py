@@ -1,4 +1,4 @@
-"""Independent referee: checks the HFS+ structure of every .img in a folder.
+"""Independent referee: checks the HFS+ structure of every .img and .sparse in a folder.
 
 Shares no code with the program. Usage: python tests/check_images.py <folder>
 """
@@ -8,12 +8,16 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import denetle  # noqa: E402
+import sparse_make  # noqa: E402
 
 bozuk = 0
-dosyalar = sorted(glob.glob(os.path.join(sys.argv[1], "*.img")))
+dosyalar = sorted(glob.glob(os.path.join(sys.argv[1], "*.img")) + glob.glob(os.path.join(sys.argv[1], "*.sparse")))
 for f in dosyalar:
-    with open(f, "rb") as d:
-        v = d.read()
+    if f.endswith(".sparse"):
+        v = sparse_make.oku(f)
+    else:
+        with open(f, "rb") as d:
+            v = d.read()
     # The volume starts at the front, at sector 2048 (MBR) or where the GPT generator puts it.
     bas = next((b for b in (0, 2048 * 512, 64 * 512) if v[b + 1024:b + 1026] in (b"H+", b"HX")), None)
     s = ["no HFS+ volume found"] if bas is None else denetle.birim_denetle(v, bas)

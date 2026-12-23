@@ -13,6 +13,7 @@ import unicodedata
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import denetle  # noqa: E402
 import imaj_uret as iu  # noqa: E402
+import lzfse_make  # noqa: E402
 
 R = random.Random(3)
 
@@ -42,6 +43,11 @@ class Kayitli(iu.Uretici):
 
 def ornek(n=700, blok=4000, **k):
     u = Kayitli(blok_sayisi=blok)
+    doldur(u, n)
+    return u.bitir(**k), u.beklenen
+
+
+def doldur(u, n):
     b = u.klasor(2, "Belgeler")
     u.dosya(b, "büyük.bin", R.randbytes(900001))
     u.dosya(b, "parçalı.bin", R.randbytes(27 * 4096 + 5), parcali=True)
@@ -57,7 +63,13 @@ def ornek(n=700, blok=4000, **k):
     u.dosya(oz, "iNode77", b"ortak", ozel=2)
     for ad in ("sabit1", "sabit2"):
         u.dosya(2, ad, ozel=77, tip=b"hlnkhfs+", icerik=b"ortak")
-    return u.bitir(**k), u.beklenen
+
+
+def sikisik():
+    u = Kayitli(blok_sayisi=900)
+    for ad, tur, veri, ek, kaynak in lzfse_make.ornekler():
+        u.dosya(2, ad, kaynak=kaynak, decmpfs=(tur, len(veri), ek), icerik=veri)
+    return u.bitir(), u.beklenen
 
 
 def uret(d):
@@ -66,7 +78,8 @@ def uret(d):
             ("dolu_dugum", ornek(), None), ("bos_dugum", ornek(bos_dugum=30), None),
             ("hfsx", ornek(ikili=True, imza=b"HX", bos_dugum=3), None),
             ("gunluk", ornek(temiz_gunluk=True), None),
-            ("mbr", ornek(n=20), iu.mbr_sar), ("gpt", ornek(n=20), iu.gpt_sar), ("kucuk", ornek(n=5, blok=900), None)):
+            ("mbr", ornek(n=20), iu.mbr_sar), ("gpt", ornek(n=20), iu.gpt_sar), ("kucuk", ornek(n=5, blok=900), None),
+            ("sikisik", sikisik(), None)):
         sorun = denetle.birim_denetle(v)
         if sorun:
             sys.exit(f"{ad}: the generator made a damaged image: {sorun[:3]}")

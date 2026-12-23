@@ -120,6 +120,7 @@ static class UiTests
         Pencere.DosyaKancasi = () => new[] { belge };
         Pencere.HarfKancasi = l => harf = l.Last();
         Pencere.GezginAc = c => gezgin = c;
+        Pencere.DiskKancasi = () => new System.Collections.Generic.List<DiskBilgisi>();     // never open a real disk
         Pencere.DosyaAc = y => acilan = y;
         // Windows Server (CI) has no WebClient service, so drive letters cannot be tested there.
         surucuVar = System.ServiceProcess.ServiceController.GetServices().Any(s => s.ServiceName == "WebClient");

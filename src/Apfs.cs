@@ -108,6 +108,19 @@ namespace MacWinDiskBridge
 
         public byte[] Oku(long konum, int uzunluk) { return k.Oku(bas + konum, uzunluk); }
 
+        /// <summary>Kapsayıcının anahtar demeti; şifreli birim yoksa bulunmaz.</summary>
+        internal AnahtarDemeti Anahtarlar()
+        {
+            return Demet((long)Coz.K64(ust, 1296), (long)Coz.K64(ust, 1304), Coz.Kes(ust, 72, 16), AnahtarDemeti.KapTuru);
+        }
+
+        internal AnahtarDemeti Demet(long blok, long adet, byte[] kimlik, uint tur)
+        {
+            if (blok <= 0 || adet <= 0 || adet > (1 << 20) / BlokBoyu || blok > BlokSayisi - adet)
+                throw new DiskHatasi("Anahtar kaydı bozuk.");
+            return new AnahtarDemeti(Oku(blok * BlokBoyu, (int)(adet * BlokBoyu)), (ulong)(blok * BlokBoyu / XtsAnahtar.Birim), kimlik, tur);
+        }
+
         public byte[] HamBlok(long no)
         {
             if (no < 0 || no >= BlokSayisi) throw new DiskHatasi("APFS bloğu birimin dışında (bozuk birim).");
@@ -132,20 +145,21 @@ namespace MacWinDiskBridge
         }
 
         /// <summary>Nesneyi okur; sağlamasını ve (verildiyse) numarasını denetler.</summary>
-        public byte[] Nesne(long blok, ulong? no)
+        public byte[] Nesne(long blok, ulong? no, XtsAnahtar sifre = null)
         {
             var b = HamBlok(blok);
+            if (sifre != null) sifre.Ac(b, (ulong)(blok * BlokBoyu / XtsAnahtar.Birim));
             if (!Saglam(b) || no != null && Coz.K64(b, 8) != no)
                 throw new DiskHatasi("APFS bloğu " + blok + " bozuk.");
             return b;
         }
 
-        public ApfsDugum Dugum(long blok, ulong? no)
+        public ApfsDugum Dugum(long blok, ulong? no, XtsAnahtar sifre = null)
         {
             ApfsDugum d;
             lock (dugumler)
                 if (dugumler.TryGetValue(blok, out d) && (no == null || Coz.K64(d.B, 8) == no)) return d;
-            var b = Nesne(blok, no);
+            var b = Nesne(blok, no, sifre);
             int tur = (int)(Coz.K32(b, 24) & 0xFFFF), bayrak = K16(b, 32);
             d = new ApfsDugum
             {
@@ -165,6 +179,8 @@ namespace MacWinDiskBridge
             return d;
         }
 
+        internal void Unut() { lock (dugumler) dugumler.Clear(); }
+
         internal static int K16(byte[] b, int o)
         {
             if (o < 0 || o > b.Length - 2) throw new DiskHatasi("Kayıt beklenenden kısa (bozuk birim).");
@@ -172,7 +188,7 @@ namespace MacWinDiskBridge
         }
 
         /// <summary>Okunabilir birimleri açar. Açılamayanların nedeni notlara eklenir.</summary>
-        public static List<Birim> BirimleriAc(Kaynak k, long bas, long boyut, List<string> notlar)
+        public static List<Birim> BirimleriAc(Kaynak k, long bas, long boyut, List<string> notlar, List<KilitliBirim> kilitli)
         {
             var kap = new ApfsKap(k, bas, boyut);
             var s = new List<Birim>();
@@ -188,8 +204,9 @@ namespace MacWinDiskBridge
                     string ad = Apfs.Metin(b, 704, 256);
                     // Sanal bellek, önyükleme, kurtarma gibi iç birimlerde kullanıcı dosyası olmaz.
                     if (new[] { 0x04, 0x08, 0x10, 0x20, 0x80, 0xC0, 0x100, 0x140 }.Contains(K16(b, 964))) continue;
-                    if ((Coz.K64(b, 264) & 1) == 0)
-                        notlar.Add(Dil.C("\"{0}\" açılmadı: FileVault ile şifreli birimler desteklenmiyor.", ad));
+                    if (Coz.K64(b, 976) != 0)       // dosya içeriğinin hangi bölümünün şifreli olduğu güvenle bilinemez
+                        notlar.Add(Dil.C("\"{0}\" açılmadı: şifreleme işlemi sürüyor. Mac'te bitmesini bekleyin.", ad));
+                    else if ((Coz.K64(b, 264) & 1) == 0) kilitli.Add(new KilitliBirim(kap, b, ad));
                     else if ((Coz.K64(b, 56) & 0x20) != 0)
                         notlar.Add(Dil.C("\"{0}\" açılmadı: korumalı macOS sistem birimi (kişisel dosya içermez).", ad));
                     else s.Add(new Apfs(kap, b, ad));
@@ -197,23 +214,29 @@ namespace MacWinDiskBridge
                 catch (DiskAyrildiHatasi) { throw; }
                 catch (DiskHatasi e) { notlar.Add(e.Message); }
             }
-            if (s.Count == 0 && notlar.Count == 0)
+            if (s.Count == 0 && kilitli.Count == 0 && notlar.Count == 0)
                 notlar.Add(Dil.C("Bu APFS diskinde açılabilecek birim yok."));
             return s;
         }
     }
 
-    /// <summary>Sanal nesne numarasını disk bloğuna çevirir.</summary>
+    struct ApfsYer
+    {
+        public long Blok;
+        public bool Sifreli;
+    }
+
+    /// <summary>Sanal nesne numarasını disk bloğuna çevirir. Bulduklarını sakladığı için her anlık görüntü kendi haritasını kullanır.</summary>
     class ApfsNesneHaritasi
     {
         readonly ApfsAgac agac;
-        readonly Dictionary<ulong, long> bilinen = new Dictionary<ulong, long>();
+        readonly Dictionary<ulong, ApfsYer> bilinen = new Dictionary<ulong, ApfsYer>();
 
         public ApfsNesneHaritasi(ApfsKap kap, ulong blok)
         {
             var b = kap.Nesne((long)blok, null);
             if ((Coz.K32(b, 24) & 0xFFFF) != 0x0B) throw new DiskHatasi("APFS nesne haritası bozuk.");
-            agac = new ApfsAgac(kap, (long)Coz.K64(b, 48), null, null, (ref ApfsKayit x) =>
+            agac = new ApfsAgac(kap, new ApfsYer { Blok = (long)Coz.K64(b, 48) }, null, null, (ref ApfsKayit x) =>
             {
                 x.Hi = Coz.K64(x.B, x.A);
                 x.Lo = Coz.K64(x.B, x.A + 8);
@@ -223,9 +246,16 @@ namespace MacWinDiskBridge
         /// <summary>Verilen işlem anında geçerli olan en yeni sürüm.</summary>
         public long Bul(ulong no, ulong islem)
         {
-            long blok;
-            lock (bilinen) if (bilinen.TryGetValue(no, out blok)) return blok;
-            blok = -1;
+            var y = YerBul(no, islem);
+            if (y.Sifreli) throw new DiskHatasi("APFS nesnesi " + no + " bulunamadı (bozuk birim).");
+            return y.Blok;
+        }
+
+        public ApfsYer YerBul(ulong no, ulong islem)
+        {
+            ApfsYer y;
+            lock (bilinen) if (bilinen.TryGetValue(no, out y)) return y;
+            long blok = -1;
             uint bayrak = 0;
             foreach (var x in agac.Ara(no, 0))
             {
@@ -235,9 +265,10 @@ namespace MacWinDiskBridge
             }
             if (blok < 0 || (bayrak & 1) != 0)
                 throw new DiskHatasi("APFS nesnesi " + no + " bulunamadı (bozuk birim).");
-            if ((bayrak & 4) != 0) throw new DiskHatasi("FileVault ile şifreli birimler desteklenmiyor.");
-            lock (bilinen) bilinen[no] = blok;
-            return blok;
+            y.Blok = blok;
+            y.Sifreli = (bayrak & 4) != 0;
+            lock (bilinen) bilinen[no] = y;
+            return y;
         }
     }
 
@@ -246,17 +277,19 @@ namespace MacWinDiskBridge
     class ApfsAgac
     {
         readonly ApfsKap kap;
-        readonly long kokBlok;
+        readonly ApfsYer kok;
         readonly ulong? kokNo;
-        readonly Func<ulong, long> cevir;       // null: çocuk numarası doğrudan bloktur
+        readonly Func<ulong, ApfsYer> cevir;    // null: çocuk numarası doğrudan bloktur
+        readonly XtsAnahtar sifre;
         readonly ApfsAnahtar coz;
         readonly int anahtarBoyu, degerBoyu;    // sabit boylu ağaçlar için
 
-        public ApfsAgac(ApfsKap kap, long kokBlok, ulong? kokNo, Func<ulong, long> cevir, ApfsAnahtar coz,
-            int anahtarBoyu, int degerBoyu)
+        public ApfsAgac(ApfsKap kap, ApfsYer kok, ulong? kokNo, Func<ulong, ApfsYer> cevir, ApfsAnahtar coz,
+            int anahtarBoyu, int degerBoyu, XtsAnahtar sifre = null)
         {
             this.kap = kap;
-            this.kokBlok = kokBlok;
+            this.kok = kok;
+            this.sifre = sifre;
             this.kokNo = kokNo;
             this.cevir = cevir;
             this.coz = coz;
@@ -293,7 +326,13 @@ namespace MacWinDiskBridge
         /// <summary>Anahtarı (hi, lo) veya daha büyük olan kayıtlar, sırayla.</summary>
         public IEnumerable<ApfsKayit> Ara(ulong hi, ulong lo)
         {
-            return Gez(kap.Dugum(kokBlok, kokNo), hi, lo);
+            return Gez(DugumAl(kok, kokNo), hi, lo);
+        }
+
+        ApfsDugum DugumAl(ApfsYer y, ulong? no)
+        {
+            if (y.Sifreli && sifre == null) throw new DiskHatasi("Birim şifreli; anahtarı yok.");
+            return kap.Dugum(y.Blok, no, y.Sifreli ? sifre : null);
         }
 
         IEnumerable<ApfsKayit> Gez(ApfsDugum d, ulong hi, ulong lo)
@@ -311,14 +350,23 @@ namespace MacWinDiskBridge
                 var x = Al(d, i);
                 if (d.Kat == 0) { yield return x; continue; }
                 ulong no = Coz.K64(x.B, x.D);
-                var c = cevir == null ? kap.Dugum((long)no, null) : kap.Dugum(cevir(no), no);
+                var c = cevir == null ? DugumAl(new ApfsYer { Blok = (long)no }, null) : DugumAl(cevir(no), no);
                 if (c.Kat != d.Kat - 1) throw new DiskHatasi("APFS ağacı bozuk.");
                 foreach (var y in Gez(c, hi, lo)) yield return y;
             }
         }
     }
 
-    public class Apfs : Birim
+    /// <summary>Birimin belli bir andaki salt okunur hâli (Time Machine ve macOS güncellemeleri oluşturur).</summary>
+    public class AnlikGoruntu
+    {
+        public string Ad;
+        public DateTime? Zaman;         // UTC
+        internal ulong Islem;
+        internal long Blok;
+    }
+
+    public class Apfs : Birim, IDisposable
     {
         const int DugumKaydi = 3, Ozellik = 4, Uzanti = 8, KlasorKaydi = 9;     // kayıt türleri
         const uint TutamacBasi = 0x80000000;
@@ -326,35 +374,90 @@ namespace MacWinDiskBridge
         readonly ApfsKap kap;
         readonly ApfsAgac agac;
         readonly bool karmali;          // klasör kayıtlarında ad karması var
+        readonly byte[] ustBlok;
+        readonly long haritaBlok;
+        readonly XtsAnahtar sifre;      // şifresiz birimde null
+        public AnlikGoruntu Goruntu { get; private set; }      // canlı birimde null
         readonly List<ulong> buyukNo = new List<ulong>();
         readonly Dictionary<ulong, uint> tutamac = new Dictionary<ulong, uint>();
         // Birim salt okunur açıldığı için sonuçlar güvenle saklanabilir.
         readonly Dictionary<uint, List<Oge>> klasorler = new Dictionary<uint, List<Oge>>();
         readonly Dictionary<ulong, AkisOkuyucu> akislar = new Dictionary<ulong, AkisOkuyucu>();
 
-        internal Apfs(ApfsKap kap, byte[] b, string ad)
+        internal Apfs(ApfsKap kap, byte[] b, string ad, XtsAnahtar sifre = null)
+            : this(kap, b, ad, sifre, (long)Coz.K64(b, 128), kap.Islem) { }
+
+        Apfs(ApfsKap kap, byte[] b, string ad, XtsAnahtar sifre, long haritaBlok, ulong islem)
         {
             this.kap = kap;
+            this.sifre = sifre;
+            this.haritaBlok = haritaBlok;
+            ustBlok = b;
             if (ad != "") Ad = Duzelt(ad);
             Boyut = kap.BlokSayisi * kap.BlokBoyu;
             karmali = (Coz.K64(b, 56) & 9) != 0;
-            var harita = new ApfsNesneHaritasi(kap, Coz.K64(b, 128));
+            var harita = new ApfsNesneHaritasi(kap, (ulong)haritaBlok);
             ulong kok = Coz.K64(b, 136);
             bool fiziksel = (Coz.K32(b, 116) & 0x40000000) != 0;
-            Func<ulong, long> cevir = null;
-            if (!fiziksel) cevir = no => harita.Bul(no, kap.Islem);
-            agac = new ApfsAgac(kap, fiziksel ? (long)kok : cevir(kok), kok, cevir, (ref ApfsKayit x) =>
+            Func<ulong, ApfsYer> cevir = null;
+            if (!fiziksel) cevir = no => harita.YerBul(no, islem);
+            agac = new ApfsAgac(kap, fiziksel ? new ApfsYer { Blok = (long)kok } : cevir(kok), kok, cevir, (ref ApfsKayit x) =>
             {
                 ulong u = Coz.K64(x.B, x.A);
                 x.Hi = u & 0x0FFFFFFFFFFFFFFF;
                 x.Lo = u >> 60;
-            }, 0, 0);
+            }, 0, 0, sifre);
             if (DugumOku(Kok) == null) throw new DiskHatasi("APFS kök klasörü bulunamadı (bozuk birim).");
         }
 
         public override string Tur { get { return "APFS"; } }
         public override long Bos { get { return kap.BosBlok * kap.BlokBoyu; } }
         public override string Engel(Oge o) { return "APFS salt okunur"; }
+        public bool Sifreli { get { return sifre != null; } }
+
+        /// <summary>Birim şifreliyse anahtarı ve çözülmüş kayıtları bırakır. Anlık görüntüler aynı anahtarı kullanır; asıl birimle kapanırlar.</summary>
+        public void Dispose()
+        {
+            if (sifre == null) return;
+            if (Goruntu == null) sifre.Dispose();
+            kap.Unut();
+            lock (Kilit) { klasorler.Clear(); akislar.Clear(); }
+        }
+
+        /// <summary>Birimin anlık görüntüleri, yeniden eskiye.</summary>
+        public List<AnlikGoruntu> Goruntuler()
+        {
+            var s = new List<AnlikGoruntu>();
+            ulong kok = Coz.K64(ustBlok, 152);
+            if (Goruntu != null || kok == 0) return s;
+            var g = new ApfsAgac(kap, new ApfsYer { Blok = (long)kok }, null, null, (ref ApfsKayit x) =>
+            {
+                ulong u = Coz.K64(x.B, x.A);
+                x.Hi = u >> 60;         // önce tür: anlık görüntü kayıtları tarih sırasıyla ardışıktır
+                x.Lo = u & 0x0FFFFFFFFFFFFFFF;
+            }, 0, 0);
+            foreach (var x in g.Ara(0, 0))
+            {
+                if (x.Hi != 1) continue;
+                if (x.DBoy < 50) throw new DiskHatasi("Kayıt beklenenden kısa (bozuk birim).");
+                s.Add(new AnlikGoruntu
+                {
+                    Islem = x.Lo, Blok = (long)Coz.K64(x.B, x.D + 8), Zaman = Zaman(Coz.K64(x.B, x.D + 16)),
+                    Ad = Duzelt(Metin(x.B, x.D + 50, Math.Min(ApfsKap.K16(x.B, x.D + 48), x.DBoy - 50)))
+                });
+                if (s.Count > 100000) throw new DiskHatasi("APFS ağacı bozuk.");
+            }
+            return s.OrderByDescending(x => x.Islem).ToList();
+        }
+
+        /// <summary>Anlık görüntüyü ayrı bir salt okunur birim olarak açar.</summary>
+        public Apfs GoruntuAc(AnlikGoruntu g)
+        {
+            var b = kap.Nesne(g.Blok, null);
+            if (!Coz.Imza(b, 32, "APSB")) throw new DiskHatasi("APFS birim başlığı bozuk.");
+            // Nesne haritası ortaktır: birimin bugünkü haritasında o ana kadarki en yeni sürümler aranır.
+            return new Apfs(kap, b, Ad, sifre, haritaBlok, g.Islem) { Goruntu = g };
+        }
 
         internal static string Metin(byte[] b, int o, int enCok)
         {
@@ -440,46 +543,51 @@ namespace MacWinDiskBridge
             return null;
         }
 
-        class BellekOkuyucu : IOkur
+        IOkur OzellikAc(ulong no, string ad)
         {
-            readonly byte[] b;
-            public BellekOkuyucu(byte[] b) { this.b = b; }
-            public long Boyut { get { return b.Length; } }
-            public byte[] Oku(long konum, int uzunluk)
-            {
-                return konum >= b.Length ? new byte[0]
-                    : Coz.Kes(b, (int)konum, (int)Math.Min(uzunluk, b.Length - konum));
-            }
+            return Ozellikler(no, x => x == ad).Select(x => x.Veri).FirstOrDefault();
         }
 
-        IOkur OzellikAc(ulong no, string ad)
+        internal override List<EkVeri> EkVeriler(Oge oge)
+        {
+            var o = (ApfsOge)oge;
+            lock (Kilit)
+                return Ozellikler(o.No, ad => !EkVeri.Onemsiz(ad) && !(ad == EkVeri.Kaynak && (o.Bayrak & 0x20) != 0)).ToList();
+        }
+
+        IEnumerable<EkVeri> Ozellikler(ulong no, Func<string, bool> istenen)
         {
             foreach (var x in Kayitlar(no, Ozellik))
             {
-                if (Metin(x.B, x.A + 10, ApfsKap.K16(x.B, x.A + 8)) != ad) continue;
+                string ad = Metin(x.B, x.A + 10, ApfsKap.K16(x.B, x.A + 8));
+                if (!istenen(ad)) continue;
                 int bayrak = ApfsKap.K16(x.B, x.D), boy = ApfsKap.K16(x.B, x.D + 2);
                 if (boy > x.DBoy - 4) throw new DiskHatasi("Kayıt beklenenden kısa (bozuk birim).");
-                if ((bayrak & 2) != 0) return new BellekOkuyucu(Coz.Kes(x.B, x.D + 4, boy));
-                return AkisAc(Coz.K64(x.B, x.D + 4), (long)Coz.K64(x.B, x.D + 12), false);
+                yield return new EkVeri
+                {
+                    Ad = ad, Veri = (bayrak & 2) != 0 ? new BellekOkuyucu(Coz.Kes(x.B, x.D + 4, boy))
+                        : (IOkur)AkisAc(Coz.K64(x.B, x.D + 4), (long)Coz.K64(x.B, x.D + 12), false)
+                };
             }
-            return null;
         }
 
         /// <summary>Uzantı kayıtlarını tek parça dosya gibi okutur; seyrek boşluklar sıfırdır.</summary>
         class AkisOkuyucu : IOkur
         {
             readonly ApfsKap kap;
-            readonly List<long[]> parca = new List<long[]>();   // mantıksal, disk (boşlukta -1), boy
+            readonly XtsAnahtar sifre;
+            readonly List<long[]> parca = new List<long[]>();   // mantıksal, disk (boşlukta -1), boy, şifre numarası (0: şifresiz)
             public long Boyut { get; private set; }
 
-            public AkisOkuyucu(ApfsKap kap, IEnumerable<ApfsKayit> l, long boyut, bool seyrek)
+            public AkisOkuyucu(ApfsKap kap, IEnumerable<ApfsKayit> l, long boyut, bool seyrek, XtsAnahtar sifre)
             {
                 this.kap = kap;
+                this.sifre = sifre;
                 Boyut = boyut;
                 long m = 0;
                 foreach (var x in l)
                 {
-                    if (x.ABoy < 16 || x.DBoy < 16)
+                    if (x.ABoy < 16 || x.DBoy < (sifre == null ? 16 : 24))
                         throw new DiskHatasi("Kayıt beklenenden kısa (bozuk birim).");
                     long yer = (long)Coz.K64(x.B, x.A + 8), blok = (long)Coz.K64(x.B, x.D + 8);
                     long boy = (long)(Coz.K64(x.B, x.D) & 0x00FFFFFFFFFFFFFF);
@@ -487,7 +595,7 @@ namespace MacWinDiskBridge
                         || blok > kap.BlokSayisi - boy / kap.BlokBoyu)
                         throw new DiskHatasi("Dosya parçası birimin dışını gösteriyor (bozuk kayıt).");
                     if (yer > m) Bosluk(m, yer, seyrek);
-                    parca.Add(new[] { yer, blok == 0 ? -1 : blok * kap.BlokBoyu, boy });
+                    parca.Add(new[] { yer, blok == 0 ? -1 : blok * kap.BlokBoyu, boy, sifre == null ? 0 : (long)Coz.K64(x.B, x.D + 16) });
                     m = yer + boy;
                 }
                 if (m < boyut) Bosluk(m, boyut, seyrek);
@@ -497,7 +605,18 @@ namespace MacWinDiskBridge
             {
                 if (!seyrek && bas < Boyut)
                     throw new DiskHatasi("Dosyanın disk parçaları eksik (bozuk kayıt).");
-                parca.Add(new[] { bas, -1, son - bas });
+                parca.Add(new[] { bas, -1, son - bas, 0 });
+            }
+
+            void Al(long[] p, long ic, byte[] s, int n, int al)
+            {
+                if (p[3] == 0) { Buffer.BlockCopy(kap.Oku(p[1] + ic, al), 0, s, n, al); return; }
+                // Şifre 512 baytlık birimlerle çözülür; numaralama parçanın kendi başlangıcından sayılır.
+                const int B = XtsAnahtar.Birim;
+                long bas = ic / B * B, son = (ic + al + B - 1) / B * B;
+                var b = kap.Oku(p[1] + bas, (int)(son - bas));
+                sifre.Ac(b, unchecked((ulong)p[3] * (ulong)(kap.BlokBoyu / B) + (ulong)(bas / B)));
+                Buffer.BlockCopy(b, (int)(ic - bas), s, n, al);
             }
 
             public byte[] Oku(long konum, int uzunluk)
@@ -514,7 +633,7 @@ namespace MacWinDiskBridge
                 {
                     long ic = konum - parca[i][0];
                     int al = (int)Math.Min(uzunluk - n, parca[i][2] - ic);
-                    if (parca[i][1] >= 0) Buffer.BlockCopy(kap.Oku(parca[i][1] + ic, al), 0, s, n, al);
+                    if (parca[i][1] >= 0) Al(parca[i], ic, s, n, al);
                     n += al;
                     konum += al;
                 }
@@ -527,7 +646,7 @@ namespace MacWinDiskBridge
             AkisOkuyucu a;
             if (akislar.TryGetValue(akis, out a) && a.Boyut == boyut) return a;
             if (boyut < 0) throw new DiskHatasi("Dosya boyutu geçersiz (bozuk kayıt).");
-            a = new AkisOkuyucu(kap, Kayitlar(akis, Uzanti), boyut, seyrek);
+            a = new AkisOkuyucu(kap, Kayitlar(akis, Uzanti), boyut, seyrek, sifre);
             if (akislar.Count >= 64) akislar.Clear();
             return akislar[akis] = a;
         }

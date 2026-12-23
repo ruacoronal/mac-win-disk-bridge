@@ -29,11 +29,15 @@ def cevir(m):
 PARCA_METIN = {"çok derin", "tür ", " hatası (konum ", "klasör"}
 
 hata, metinler = [], set()
+for bolum in (dil[:sinir], dil[sinir:]):        # a repeated key compiles, but stops the program at its start
+    anahtar = [a for a, _ in cift.findall(bolum)]
+    hata += [f"repeated in Dil.cs: {a}" for a in sorted(set(anahtar)) if anahtar.count(a) > 1]
 for f in sorted(SRC.glob("*.cs")):
     if f.name == "Dil.cs":
         continue
     s = f.read_text(encoding="utf-8")
     s = re.sub(r"(?m)//.*$", "", s) if "://" not in s else re.sub(r"(?m)(?<!:)//.*$", "", s)
+    s = re.sub(r'@"(?:[^"]|"")*"', '""', s)     # verbatim strings: paths and patterns, where \ is an ordinary character
     s = re.sub(r'"\s*\+\s*"', "", s)            # literals split over several lines
     for m in re.findall(LIT, s):
         metinler.add(m)

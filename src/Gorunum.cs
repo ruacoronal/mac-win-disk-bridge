@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
@@ -27,6 +28,8 @@ namespace MacWinDiskBridge
         };
 
         public static bool Koyu { get; private set; }
+        /// <summary>Testler yüksek karşıtlığı Windows ayarına dokunmadan dener.</summary>
+        public static Func<bool> Karsitlik = () => SystemParameters.HighContrast;
 
         public static void Baslat()
         {
@@ -43,14 +46,47 @@ namespace MacWinDiskBridge
             Ayarlar.Yaz("theme", Koyu ? "dark" : "light");
         }
 
+        /// <summary>Yüksek karşıtlıkta kullanıcının Windows'ta seçtiği renkler geçer.</summary>
+        static Color SistemRengi(string ad)
+        {
+            switch (ad)
+            {
+                case "Metin": case "Soluk": case "Cizgi": case "KagitCizgi": case "Uyari": case "Tehlike": case "Vurgu":
+                case "KlasorArka": case "KlasorOn":
+                    return SystemColors.WindowTextColor;
+                case "Kapali": return SystemColors.GrayTextColor;
+                default: return SystemColors.WindowColor;
+            }
+        }
+
         public static void Uygula(ResourceDictionary r)
         {
+            bool karsit = Karsitlik();
+            // Seçili satır ve menü: zemin ile yazı birlikte değişir, çünkü sistem renkleri yalnızca çift olarak okunur.
+            r["SeciliZemin"] = Dondur(karsit ? SystemColors.HighlightColor : Renk("Secim"));
+            r["SeciliSoluk"] = Dondur(karsit ? SystemColors.HighlightTextColor : Renk("Soluk"));
+            r["SeciliVurgu"] = Dondur(karsit ? SystemColors.HighlightTextColor : Renk("Vurgu"));
+            r["MenuZemin"] = Dondur(karsit ? SystemColors.HighlightColor : Renk("Ustu"));
+            r["SeciliMetin"] = Dondur(karsit ? SystemColors.HighlightTextColor : Renk("Metin"));
             for (int i = 0; i < Renkler.GetLength(0); i++)
             {
-                var f = new SolidColorBrush((Color)ColorConverter.ConvertFromString(Renkler[i, Koyu ? 2 : 1]));
-                f.Freeze();
-                r[Renkler[i, 0]] = f;
+                string ad = Renkler[i, 0];
+                r[ad] = Dondur(karsit ? SistemRengi(ad) : Renk(ad));
             }
+        }
+
+        static Color Renk(string ad)
+        {
+            for (int i = 0; i < Renkler.GetLength(0); i++)
+                if (Renkler[i, 0] == ad) return (Color)ColorConverter.ConvertFromString(Renkler[i, Koyu ? 2 : 1]);
+            throw new ArgumentException(ad);
+        }
+
+        static Brush Dondur(Color c)
+        {
+            var f = new SolidColorBrush(c);
+            f.Freeze();
+            return f;
         }
     }
 
@@ -83,7 +119,7 @@ namespace MacWinDiskBridge
             Ekle("\uE8D6", "#C24A78", "Ses", "mp3 m4a wav aif aiff flac aac ogg wma caf");
             Ekle("\uEA90", "#C0412F", "PDF belgesi", "pdf");
             Ekle("\uE8A5", "#2F6FB5", "Belge", "doc docx rtf odt pages");
-            Ekle("\uE8A5", "#6B7782", "Metin", "txt md log csv json xml yaml yml ini");
+            Ekle("\uE8A5", "#6B7782", "Metin", "txt md log csv json xml yaml yml ini plist strings");
             Ekle("\uE80A", "#2E8B57", "Tablo", "xls xlsx numbers ods");
             Ekle("\uE8A1", "#C9702B", "Sunum", "ppt pptx key odp");
             Ekle("\uE7B8", "#9A7431", "Arşiv", "zip rar 7z tar gz tgz bz2 xz dmg iso pkg");
@@ -140,7 +176,9 @@ namespace MacWinDiskBridge
             return new string(c);
         }
 
-        public override string ToString() { return Ad; }        // ekran okuyucu ve harfle arama
+        public override string ToString() { return Ad; }        // harfle arama
+        /// <summary>Ekran okuyucunun satır için söylediği.</summary>
+        public string Okunus { get { return string.Join(", ", new[] { Ad, Tur, Boyut, Tarih, Yer }.Where(x => x != "")); } }
     }
 
     /// <summary>Kenar çubuğundaki başlık, disk veya birim.</summary>
@@ -153,8 +191,11 @@ namespace MacWinDiskBridge
         public bool Soluk { get; set; }
         internal DiskBilgisi Disk;
         internal Birim Birim;
+        internal Oturum Oturum;
+        internal KilitliBirim Kilitli;
+        public string Okunus { get { return string.IsNullOrEmpty(Alt) ? Ad : Ad + ", " + Alt; } }
 
-        public Thickness Girinti { get { return new Thickness(Birim != null ? 16 : 0, 0, 0, 0); } }
+        public Thickness Girinti { get { return new Thickness(Birim != null || Kilitli != null ? 16 : 0, 0, 0, 0); } }
         public Visibility SimgeGorunur { get { return Baslik ? Visibility.Collapsed : Visibility.Visible; } }
         public Visibility AltGorunur { get { return string.IsNullOrEmpty(Alt) ? Visibility.Collapsed : Visibility.Visible; } }
         public FontWeight Kalinlik { get { return Baslik ? FontWeights.SemiBold : FontWeights.Normal; } }

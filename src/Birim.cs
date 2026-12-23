@@ -25,6 +25,8 @@ namespace MacWinDiskBridge
         /// <summary>Klasördeki öğeyi adıyla bulur; bulunamazsa null.</summary>
         public abstract Oge Ara(uint ust, string ad);
         public abstract IEnumerable<byte[]> Icerik(Oge o, long bas, long uzunluk);
+        /// <summary>Windows'a düz kopyada kaybolan bilgiler: kaynak çatalı, Finder bilgisi, öznitelikler.</summary>
+        internal abstract List<EkVeri> EkVeriler(Oge o);
         /// <summary>Hiçbir şey yazmadan yapıyı denetler; sorun varsa hata verir.</summary>
         public abstract void Denetle(CancellationToken iptal, Action<string> ilerleme);
         /// <summary>Öğe değiştirilemiyorsa nedeni, değiştirilebiliyorsa null.</summary>
@@ -109,11 +111,39 @@ namespace MacWinDiskBridge
                         yield return ZlibAc(c.Oku(taban + Coz.K32(t, 0), (int)boy));
                     }
                     break;
+                case 7:
+                case 11:
+                    if (s.Boyut > BlokSinir) throw new DiskHatasi("Sıkıştırma bilgisi bozuk.");
+                    if (s.Boyut > 0) yield return LzAc(s.Ek, s.Yontem == 7, (int)s.Boyut);
+                    break;
+                case 8:
+                case 12:
+                    // Kaynak çatalı: blokların konumları (sonuncusu bitiş), ardından 64 KB'lık bloklar
+                    var k = kaynakCatali();
+                    long blok = (s.Boyut + BlokSinir - 1) / BlokSinir;
+                    if (blok > k.Boyut / 4) throw new DiskHatasi("Sıkıştırılmış dosyanın blok tablosu bozuk.");
+                    for (long i = 0; i < blok; i++)
+                    {
+                        var t = k.Oku(i * 4, 8);
+                        uint bas = Coz.K32(t, 0), son = Coz.K32(t, 4);
+                        if (bas < (blok + 1) * 4 || son <= bas || son > k.Boyut || son - bas > BlokSinir * 2)
+                            throw new DiskHatasi("Sıkıştırılmış dosyanın blok tablosu bozuk.");
+                        yield return LzAc(k.Oku(bas, (int)(son - bas)), s.Yontem == 8, (int)Math.Min(BlokSinir, s.Boyut - i * BlokSinir));
+                    }
+                    break;
                 default:
-                    string ad = s.Yontem == 7 || s.Yontem == 8 ? "LZVN"
-                        : s.Yontem == 11 || s.Yontem == 12 ? "LZFSE" : "tür " + s.Yontem;
-                    throw new DiskHatasi("macOS " + ad + " sıkıştırması henüz desteklenmiyor.");
+                    throw new DiskHatasi("macOS " + "tür " + s.Yontem + " sıkıştırması henüz desteklenmiyor.");
             }
+        }
+
+        static byte[] LzAc(byte[] b, bool lzvn, int boy)
+        {
+            if (b.Length > 0 && b[0] == (lzvn ? 0x06 : 0xFF))       // sıkıştırılmadan saklanmış blok
+            {
+                if (b.Length - 1 != boy) throw new DiskHatasi("Sıkıştırılmış veri açılamadı.");
+                return Coz.Kes(b, 1, boy);
+            }
+            return lzvn ? Lzfse.LzvnAc(b, 0, boy) : Lzfse.Ac(b, 0, boy);
         }
 
         static byte[] ZlibAc(byte[] b)

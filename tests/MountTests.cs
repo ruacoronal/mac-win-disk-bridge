@@ -6,7 +6,7 @@ static class B {
     static string H(string f) { using (var h = SHA256.Create()) using (var s = File.OpenRead(f)) return BitConverter.ToString(h.ComputeHash(s)); }
     static bool Olmaz(Action a) { try { a(); return false; } catch (IOException) { return true; } catch (UnauthorizedAccessException) { return true; } }
     static int Main(string[] a) {
-        Console.OutputEncoding = new UTF8Encoding(false); string img = a[0], gecici = a[1]; KurtarmaKaydi.Klasor = Path.Combine(gecici, "kayit"); Directory.CreateDirectory(gecici);
+        Console.OutputEncoding = new UTF8Encoding(false); string img = a[0], gecici = a[1]; KurtarmaKaydi.Klasor = Path.Combine(gecici, "kayit"); Ayarlar.Klasor = Path.Combine(gecici, "ayar"); Directory.CreateDirectory(gecici);
         var k = new DosyaKaynagi(img); var bl = Bolum.Bul(k).First(x => x.Okunabilir); var b = new HfsPlus(k, bl.Bas, bl.Boyut); HfsYazici y = null; string sunucuHatasi = null;
         var s = new DavSunucu(b, () => y); s.Hata += m => sunucuHatasi = m;
         char h = SurucuHarfi.BosHarfler().Last(); string d = h + ":\\"; var sw = Stopwatch.StartNew();
@@ -37,7 +37,11 @@ static class B {
             Directory.Delete(d + "Çok Dosya", true); T("dolu klasor silme", !Directory.Exists(d + "Çok Dosya"));
             bool bildirdi = Olmaz(() => File.Delete(d + "sabit1")); Thread.Sleep(500); T("sabit bag reddedildi ve duruyor", bildirdi && File.ReadAllText(d + "sabit1") == "ortak"); Console.WriteLine("      (Windows reddi bildirdi: " + bildirdi + ")");
             for (int i = 0; i < 40; i++) File.WriteAllText(d + "klasör B\\çoklu " + i + ".txt", new string('a', i * 300)); T("40 dosya", Directory.GetFiles(d + "klasör B", "çoklu*").Length == 40);
-            var buyukVeri = new byte[14 << 20]; T("yer yokken yazma reddi", Olmaz(() => File.WriteAllBytes(d + "sigmaz.bin", buyukVeri)) || !File.Exists(d + "sigmaz.bin") || new FileInfo(d + "sigmaz.bin").Length == 0);
+            var buyukVeri = new byte[14 << 20]; new Random(8).NextBytes(buyukVeri); string yuk = null; s.Yuklenemedi += m => yuk = m;
+            bool red = Olmaz(() => File.WriteAllBytes(d + "sigmaz.bin", buyukVeri)); for (int i = 0; i < 100 && !red && yuk == null; i++) Thread.Sleep(100);
+            // Windows may report success here. Then the contents must have been kept on the PC, and the user told where.
+            string saklanan = Path.Combine(Ayarlar.Klasor, "not-copied", "sigmaz.bin"); Console.WriteLine("      (Windows reddi bildirdi: " + red + ")");
+            T("yer yokken icerik kaybolmaz", red || yuk != null && yuk.Contains(saklanan) && File.ReadAllBytes(saklanan).SequenceEqual(buyukVeri));
             using (var ak = new FileStream(d + "klasör B\\açık.txt", FileMode.Create)) { ak.WriteByte(65); T("acik yazma gorulur", s.AcikYazma); T("acik dosya varken ayirma reddi", !SurucuHarfi.Ayir(h, false)); }
             for (int i = 0; i < 50 && s.AcikYazma; i++) Thread.Sleep(100); T("acik yazma kapaninca biter", !s.AcikYazma);
             T("ayirma", SurucuHarfi.Ayir(h, false)); T("harf kalkti", !Directory.Exists(d));

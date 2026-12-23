@@ -141,33 +141,132 @@ namespace MacWinDiskBridge
         protected abstract void HamYazmayaAc(long bas, long boyut);
         protected abstract void HamYazmayiKapat();
         protected abstract void HamYaz(long konum, byte[] b, int uzunluk);
-        /// <summary>Yazılanların diske indiğinden emin olur.</summary>
-        public abstract void Bosalt();
+        protected abstract void HamBosalt();
+
+        /// <summary>Yazılanların diske indiğinden emin olur. Kilitlidir: boşaltma sürerken başka iş parçacığı aynı
+        /// tutamaca yazmamalı (FileStream buna dayanmaz) ve tutamaç kapatılmamalıdır.</summary>
+        public void Bosalt()
+        {
+            lock (kilit)
+            {
+                if (!Yazilabilir) throw new DiskHatasi("İzin verilmeyen yere yazma engellendi.");
+                HamBosalt();
+            }
+        }
 
         public void YazmayaAc(long bas, long boyut)
         {
-            if (Yazilabilir) throw new DiskHatasi("Disk zaten yazmaya açık.");
-            HamYazmayaAc(bas, boyut);
-            yazBas = bas;
-            yazSon = bas + boyut;
-            Yazilabilir = true;
+            lock (kilit)
+            {
+                if (Yazilabilir) throw new DiskHatasi("Disk zaten yazmaya açık.");
+                HamYazmayaAc(bas, boyut);
+                OnbellekSil(bas, boyut);    // önceden okunanlar eskimiş olabilir; bundan sonrası yeni tutamaçtan okunur
+                yazBas = bas;
+                yazSon = bas + boyut;
+                Yazilabilir = true;
+            }
         }
+
+        /// <summary>Bu konum, yazmaya açılmış bölümün içinde mi? Aynı diskteki başka bölümler salt okunur kalır.</summary>
+        internal bool YazmayaAcik(long konum) { return Yazilabilir && konum >= yazBas && konum < yazSon; }
+
+        // Günlükten okunan ve yalnızca okurken geçerli sektörler; yazma açılınca o bölümünkiler silinir.
+        readonly Dictionary<long, byte[]> okumaKatmani = new Dictionary<long, byte[]>();
+
+        /// <summary>Diske yazmadan, okumaların göreceği içeriği koyar (konum -> içerik; sonraki, öncekinin üzerine geçer).
+        /// Diskin sektörü içeriğin biriminden büyükse geri kalanı diskten tamamlanır. Ya hepsi konur ya hiçbiri.</summary>
+        internal void OkumaKatmaniKoy(IEnumerable<KeyValuePair<long, byte[]>> l)
+        {
+            lock (kilit)
+            {
+                var yeni = new Dictionary<long, byte[]>();
+                foreach (var x in l)
+                {
+                    if (x.Key < 0 || x.Key > Boyut - x.Value.Length)
+                        throw new DiskHatasi("Disk sınırı dışında okuma istendi (bozuk birim).");
+                    for (int i = 0; i < x.Value.Length; )
+                    {
+                        long no = (x.Key + i) / Sektor;
+                        int ic = (int)((x.Key + i) % Sektor), al = Math.Min(x.Value.Length - i, Sektor - ic);
+                        byte[] s;
+                        if (!yeni.TryGetValue(no, out s))
+                        {
+                            s = new byte[Sektor];
+                            if (al < Sektor)
+                            {
+                                var t = TabanOku(no * Sektor, (int)Math.Min(Sektor, Boyut - no * Sektor));
+                                Ustune(okumaKatmani, Sektor, no * Sektor, t);
+                                t.CopyTo(s, 0);
+                            }
+                            yeni[no] = s;
+                        }
+                        Buffer.BlockCopy(x.Value, i, s, ic, al);
+                        i += al;
+                    }
+                }
+                foreach (var x in yeni) okumaKatmani[x.Key] = x.Value;
+            }
+        }
+
+        static void Ustune(Dictionary<long, byte[]> ust, int sektor, long konum, byte[] s)
+        {
+            if (ust.Count == 0) return;
+            for (long no = konum / sektor; no * sektor < konum + s.Length; no++)
+            {
+                byte[] y;
+                if (!ust.TryGetValue(no, out y)) continue;
+                long bas = Math.Max(konum, no * sektor), son = Math.Min(konum + s.Length, (no + 1) * sektor);
+                Buffer.BlockCopy(y, (int)(bas - no * sektor), s, (int)(bas - konum), (int)(son - bas));
+            }
+        }
+
+        /// <summary>Bu aralıkta günlükten okunanları bırakır; okumalar yeniden diskteki içeriği görür.</summary>
+        internal void OkumaKatmaniSil(long bas, long boyut)
+        {
+            lock (kilit)
+                foreach (long no in okumaKatmani.Keys.Where(x => x * Sektor >= bas && (x + 1) * Sektor <= bas + boyut).ToList())
+                    okumaKatmani.Remove(no);
+        }
+
+        void OnbellekSil(long bas, long boyut)
+        {
+            // Başka bölümün günlüğünden okunanlar kalmalı: o bölüm açık olabilir, kopyası karışık içerik almasın.
+            OkumaKatmaniSil(bas, boyut);
+            sira.Clear();
+            dizin.Clear();
+        }
+
+        /// <summary>Kaynak hâlâ açılan aygıt mı? Çıkarılıp takılan veya numarası başka diske geçen aygıtta false.</summary>
+        public virtual bool HalaAyni() { return true; }
+
+        /// <summary>Aynı aygıt yeniden takıldığında değişmeyen kısa kimlik.</summary>
+        internal virtual string Kimlik { get { return Ad; } }
 
         public void YazmayiKapat()
         {
-            if (!Yazilabilir) return;
-            Yazilabilir = false;
-            HamYazmayiKapat();
+            lock (kilit)
+            {
+                if (!Yazilabilir) return;
+                Yazilabilir = false;
+                HamYazmayiKapat();
+            }
+        }
+
+        /// <summary>Bu konumun içinde bulunduğu sektörün tamamı yazmaya açık bölümün içinde mi?</summary>
+        internal bool SektoruYazilabilir(long konum)
+        {
+            long bas = konum / Sektor * Sektor;
+            return Yazilabilir && bas >= yazBas && bas <= yazSon - Sektor;
         }
 
         /// <summary>Doğrudan diske yazar. Sektöre hizalı ve bölüm içinde olmalıdır.</summary>
         public void Yaz(long konum, byte[] b, int uzunluk)
         {
-            if (!Yazilabilir || uzunluk < 0 || konum < yazBas || konum > yazSon - uzunluk
-                || konum % Sektor != 0 || uzunluk % Sektor != 0)
-                throw new DiskHatasi("İzin verilmeyen yere yazma engellendi.");
             lock (kilit)
             {
+                if (!Yazilabilir || uzunluk < 0 || konum < yazBas || konum > yazSon - uzunluk
+                    || konum % Sektor != 0 || uzunluk % Sektor != 0)
+                    throw new DiskHatasi("İzin verilmeyen yere yazma engellendi.");
                 HamYaz(konum, b, uzunluk);
                 for (long no = konum / Parca; no * Parca < konum + uzunluk; no++)
                 {
@@ -191,10 +290,20 @@ namespace MacWinDiskBridge
                     long no = (konum + i) / Sektor;
                     int ic = (int)((konum + i) % Sektor), al = Math.Min(b.Length - i, Sektor - ic);
                     byte[] s;
+                    // Kesinleştirirken değil burada anlaşılsın: o zaman diske henüz hiçbir şey yazılmamıştır.
+                    if (!SektoruYazilabilir(no * Sektor)) throw new DiskHatasi("İzin verilmeyen yere yazma engellendi.");
                     if (!katman.TryGetValue(no, out s)) katman[no] = s = TabanOku(no * Sektor, Sektor);
                     Buffer.BlockCopy(b, i, s, ic, al);
                     i += al;
                 }
+        }
+
+        /// <summary>Üzerine yazılacak sektörler diskte hâlâ okunduğu gibi mi? Değilse disk başka yerde değişmiştir.</summary>
+        public void EskileriDenetle(List<Degisim> l)
+        {
+            foreach (var d in l)
+                if (!DisktenOku(d.Konum, d.Eski.Length).SequenceEqual(d.Eski))
+                    throw new DiskHatasi("Diskin içeriği program dışında değişmiş. Diski yeniden açın.");
         }
 
         public void KatmanSil() { lock (kilit) katman.Clear(); }
@@ -239,14 +348,8 @@ namespace MacWinDiskBridge
             lock (kilit)
             {
                 var s = TabanOku(konum, uzunluk);
-                if (katman.Count == 0) return s;
-                for (long no = konum / Sektor; no * Sektor < konum + uzunluk; no++)
-                {
-                    byte[] y;
-                    if (!katman.TryGetValue(no, out y)) continue;
-                    long bas = Math.Max(konum, no * Sektor), son = Math.Min(konum + uzunluk, (no + 1) * Sektor);
-                    Buffer.BlockCopy(y, (int)(bas - no * Sektor), s, (int)(bas - konum), (int)(son - bas));
-                }
+                Ustune(okumaKatmani, Sektor, konum, s);
+                Ustune(katman, Sektor, konum, s);
                 return s;
             }
         }
@@ -273,7 +376,7 @@ namespace MacWinDiskBridge
         }
     }
 
-    public class DosyaKaynagi : Kaynak
+    public class DosyaKaynagi : Kaynak, IImaj
     {
         FileStream f;
         readonly string yol;
@@ -335,7 +438,7 @@ namespace MacWinDiskBridge
             f.Write(b, 0, uzunluk);
         }
 
-        public override void Bosalt() { f.Flush(true); }
+        protected override void HamBosalt() { f.Flush(true); }
 
         public override void Dispose() { f.Dispose(); }
     }
@@ -394,15 +497,23 @@ namespace MacWinDiskBridge
         readonly SafeFileHandle t;
         readonly int no;
         SafeFileHandle yazan;
+        readonly byte[] tanim;          // model, seri numarası ve bağlantı türü
         readonly List<SafeFileHandle> kilitli = new List<SafeFileHandle>();
+
+        // Testler gerçek aygıt yerine imaj dosyası koyar; programda hep null.
+        public static Func<int, uint, SafeFileHandle> AcKancasi;
+        public static Func<SafeFileHandle, uint, byte[], int, byte[]> IoctlKancasi;
+        public static Func<List<string>> BirimKancasi;
 
         static SafeFileHandle Ac(int no, uint erisim)
         {
+            if (AcKancasi != null) return AcKancasi(no, erisim);
             return CreateFileW(@"\\.\PhysicalDrive" + no, erisim, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
         }
 
         static byte[] Ioctl(SafeFileHandle t, uint kod, byte[] girdi, int boy)
         {
+            if (IoctlKancasi != null) return IoctlKancasi(t, kod, girdi, boy);
             var c = new byte[boy];
             int n;
             if (!DeviceIoControl(t, kod, girdi, girdi == null ? 0 : girdi.Length, c, boy, out n,
@@ -456,6 +567,32 @@ namespace MacWinDiskBridge
             }
         }
 
+        static byte[] Tanim(SafeFileHandle t) { return Ioctl(t, IoctlOzellik, new byte[12], 1024) ?? new byte[0]; }
+
+        bool AyniAygit(SafeFileHandle x) { return AyniMi(Bilgi(x, no), Tanim(x), Boyut, Sektor, tanim); }
+
+        /// <summary>Şimdi görülen aygıt (simdi, tanim2), açılan aygıtla (boyut, sektor, tanim) aynı mı?</summary>
+        public static bool AyniMi(DiskBilgisi simdi, byte[] tanim2, long boyut, int sektor, byte[] tanim)
+        {
+            return simdi != null && simdi.Boyut == boyut && simdi.Sektor == sektor && tanim2.SequenceEqual(tanim);
+        }
+
+        internal override string Kimlik
+        {
+            get { using (var h = System.Security.Cryptography.SHA256.Create()) return Convert.ToBase64String(h.ComputeHash(tanim), 0, 12); }
+        }
+
+        public override bool HalaAyni()
+        {
+            // Eski tutamaç, aygıt çıkarılınca bir daha çalışmaz; aynı disk geri takılmış olsa da yeniden açılmalıdır.
+            try
+            {
+                if (Ioctl(t, IoctlGeometri, null, 256) == null) return false;
+                using (var x = Ac(no, 0)) return !x.IsInvalid && AyniAygit(x);
+            }
+            catch (ObjectDisposedException) { return false; }       // denetim sürerken kapatıldı
+        }
+
         /// <summary>Takılı diskler. Yönetici yetkisi gerektirmez.</summary>
         public static List<DiskBilgisi> Listele()
         {
@@ -489,6 +626,7 @@ namespace MacWinDiskBridge
             Ad = "Disk " + no + ": " + d.Model;
             Boyut = d.Boyut;
             Sektor = d.Sektor;
+            tanim = Tanim(t);
         }
 
         protected override int HamOku(long konum, byte[] tampon, int uzunluk)
@@ -497,8 +635,9 @@ namespace MacWinDiskBridge
             int hizali = (uzunluk + Sektor - 1) / Sektor * Sektor;
             var b = hizali == uzunluk ? tampon : new byte[hizali];
             int n = 0;
-            if (!SetFilePointerEx(t, konum, IntPtr.Zero, 0) ||
-                !ReadFile(t, b, hizali, out n, IntPtr.Zero))
+            var o = yazan ?? t;         // yazarken yazılan aygıtın kendisinden okunur
+            if (!SetFilePointerEx(o, konum, IntPtr.Zero, 0) ||
+                !ReadFile(o, b, hizali, out n, IntPtr.Zero))
             {
                 int kod = Marshal.GetLastWin32Error();
                 throw Hata(kod, "okuma", konum);
@@ -518,37 +657,41 @@ namespace MacWinDiskBridge
         /// <summary>Windows'un aynı bölüme erişmesini engellemek için birimi kilitler.</summary>
         void BirimiKilitle(long bas, long boyut)
         {
+            foreach (string yol in BirimKancasi != null ? BirimKancasi() : Birimler())
+            {
+                using (var v = CreateFileW(yol, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero))
+                {
+                    var e = v.IsInvalid ? null : Ioctl(v, IoctlBirimYeri, null, 1024);
+                    bool bizim = false;
+                    for (int i = 0; e != null && e.Length >= 8 && i < Coz.K32(e, 0)
+                            && 32 + i * 24 <= e.Length; i++)
+                    {
+                        long b = (long)Coz.K64(e, 16 + i * 24), n = (long)Coz.K64(e, 24 + i * 24);
+                        bizim |= Coz.K32(e, 8 + i * 24) == no && b < bas + boyut && bas < b + n;
+                    }
+                    if (!bizim) continue;
+                }
+                var k = CreateFileW(yol, GenericRead | GenericWrite, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                if (k.IsInvalid || Ioctl(k, FsctlKilitle, null, 1) == null)
+                {
+                    k.Dispose();
+                    throw new DiskHatasi("Disk başka bir program tarafından kullanılıyor. " +
+                        "Diskle ilgili açık pencereleri kapatıp yeniden deneyin.");
+                }
+                kilitli.Add(k);
+            }
+        }
+
+        /// <summary>Windows'un gördüğü birimlerin aygıt yolları.</summary>
+        static List<string> Birimler()
+        {
+            var s = new List<string>();
             var ad = new StringBuilder(260);
             var h = FindFirstVolumeW(ad, ad.Capacity);
-            if (h == new IntPtr(-1)) return;
-            try
-            {
-                do
-                {
-                    string yol = ad.ToString().TrimEnd('\\');
-                    using (var v = CreateFileW(yol, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero))
-                    {
-                        var e = v.IsInvalid ? null : Ioctl(v, IoctlBirimYeri, null, 1024);
-                        bool bizim = false;
-                        for (int i = 0; e != null && e.Length >= 8 && i < Coz.K32(e, 0)
-                                && 32 + i * 24 <= e.Length; i++)
-                        {
-                            long b = (long)Coz.K64(e, 16 + i * 24), n = (long)Coz.K64(e, 24 + i * 24);
-                            bizim |= Coz.K32(e, 8 + i * 24) == no && b < bas + boyut && bas < b + n;
-                        }
-                        if (!bizim) continue;
-                    }
-                    var k = CreateFileW(yol, GenericRead | GenericWrite, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
-                    if (k.IsInvalid || Ioctl(k, FsctlKilitle, null, 1) == null)
-                    {
-                        k.Dispose();
-                        throw new DiskHatasi("Disk başka bir program tarafından kullanılıyor. " +
-                            "Diskle ilgili açık pencereleri kapatıp yeniden deneyin.");
-                    }
-                    kilitli.Add(k);
-                } while (FindNextVolumeW(h, ad, ad.Capacity));
-            }
+            if (h == new IntPtr(-1)) return s;
+            try { do s.Add(ad.ToString().TrimEnd('\\')); while (FindNextVolumeW(h, ad, ad.Capacity)); }
             finally { FindVolumeClose(h); }
+            return s;
         }
 
         protected override void HamYazmayaAc(long bas, long boyut)
@@ -560,6 +703,7 @@ namespace MacWinDiskBridge
                 if (yazan.IsInvalid)
                     throw new DiskHatasi("Disk yazmaya açılamadı: " +
                         new Win32Exception(Marshal.GetLastWin32Error()).Message);
+                if (!AyniAygit(yazan)) throw new DiskHatasi("Bu numarada artık başka bir disk var. Diski yeniden açın.");
                 if (Ioctl(yazan, IoctlYazilabilir, null, 1) == null)
                     throw new DiskHatasi("Disk yazmaya karşı korumalı.");
             }
@@ -587,7 +731,7 @@ namespace MacWinDiskBridge
             if (n != uzunluk) throw new DiskHatasi("Diske eksik yazıldı (konum " + konum + ").");
         }
 
-        public override void Bosalt()
+        protected override void HamBosalt()
         {
             if (!FlushFileBuffers(yazan)) throw Hata(Marshal.GetLastWin32Error(), "yazma", 0);
         }

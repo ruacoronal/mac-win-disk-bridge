@@ -141,7 +141,7 @@ class Uretici:
         return cnid
 
     def dosya(self, ust, ad, veri=b"", parcali=False, kip=0o100644, ozel=1, tip=b"",
-              kaynak=b"", decmpfs=None):
+              kaynak=b"", decmpfs=None, oz=()):
         cnid, self.cnid = self.cnid, self.cnid + 1
         p = self.yer_ayir(veri, parcali)
         kp = self.yer_ayir(kaynak)
@@ -161,17 +161,21 @@ class Uretici:
             # Aranan özniteliğin önüne başka bir öznitelik koy
             for oad, od in (("com.apple.FinderInfo", bytes(32)), ("com.apple.decmpfs", d)):
                 self.ozler.append(((cnid, oad), struct.pack(">HII", 0, cnid, 0) + ad_alani(oad),
-                                   struct.pack(">IIII", 0x10, 0, 0, len(od)) + od))
+                                   struct.pack(">IIII", 0x10, 0, 0, len(od)) + od + bytes(len(od) & 1)))
+        for oad, od, catalda in oz:
+            g = struct.pack(">II", 0x20, 0) + catal(len(od), self.yer_ayir(od)) if catalda \
+                else struct.pack(">IIII", 0x10, 0, 0, len(od)) + od + bytes(len(od) & 1)
+            self.ozler.append(((cnid, oad), struct.pack(">HII", 0, cnid, 0) + ad_alani(oad), g))
         return cnid
 
-    def bitir(self, kirli_gunluk=False, imza=b"H+", ikili=False, bos_dugum=0, temiz_gunluk=False):
+    def bitir(self, kirli_gunluk=False, imza=b"H+", ikili=False, bos_dugum=0, temiz_gunluk=False, ham=False, gunluk_blok=1):
         kirli_gunluk = kirli_gunluk or temiz_gunluk
         if kirli_gunluk:        # Mac, günlüğü kökte iki gizli dosyada tutar
             gyer = self.sonraki
             self.dosya(2, ".journal_info_block",
-                       struct.pack(">I32xQQ", 1, (gyer + 1) * BLOK, BLOK).ljust(BLOK, b"\0"))
+                       struct.pack(">I32xQQ", 1, (gyer + 1) * BLOK, gunluk_blok * BLOK).ljust(BLOK, b"\0"))
             self.dosya(2, ".journal", struct.pack("<IIQQ", 0x4A4E4C78, 0x12345678, 512,
-                                                  512 if temiz_gunluk else 1024).ljust(BLOK, b"\0"))
+                                                  512 if temiz_gunluk else 1024).ljust(gunluk_blok * BLOK, b"\0"))
         dosya = klasor = 0
         for i, (s, a, g) in enumerate(self.katalog):
             if g[1] == 1:
@@ -208,8 +212,9 @@ class Uretici:
         b += catal(hb, hyer) + tas + kat + oz + catal(0, [])
         assert len(b) == 512
         self.alan[1024:1536] = b
-        self.alan[-1024:-512] = b
-        return bytes(self.alan)
+        son = self.toplam * BLOK
+        self.alan[son - 1024:son - 512] = b
+        return None if ham else bytes(self.alan)
 
 
 def zlib_kaynak(veri):

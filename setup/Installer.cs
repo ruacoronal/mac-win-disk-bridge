@@ -31,10 +31,14 @@ namespace MacWinDiskBridge.Setup
         public string Desktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
         public RegistryKey Root = Registry.LocalMachine;
         public string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + KeyName;
+        /// <summary>Puts back the WebClient limits if the program could not (crash while a drive was mounted).</summary>
+        public WebClientSinir Limits = new WebClientSinir();
         /// <summary>The running setup file; it is copied next to the program as the uninstaller.</summary>
         public string Self = Assembly.GetExecutingAssembly().Location;
 
         public string Program { get { return Path.Combine(Folder, "MacWinDiskBridge.exe"); } }
+        /// <summary>The command line tool.</summary>
+        public string Cli { get { return Path.Combine(Folder, "mwdb.exe"); } }
         public string Uninstaller { get { return Path.Combine(Folder, "Uninstall.exe"); } }
         public string StartLink { get { return Path.Combine(StartMenu, Uygulama.Ad + ".lnk"); } }
         public string DesktopLink { get { return Path.Combine(Desktop, Uygulama.Ad + ".lnk"); } }
@@ -50,6 +54,16 @@ namespace MacWinDiskBridge.Setup
             }
         }
 
+        /// <summary>True if a newer version is installed: a disk written by it may need that version.</summary>
+        public bool IsDowngrade
+        {
+            get
+            {
+                Version have, mine;
+                return Version.TryParse(Installed, out have) && Version.TryParse(Uygulama.Surum, out mine) && have > mine;
+            }
+        }
+
         public void Install(bool desktopLink)
         {
             bool fresh = !File.Exists(Program);
@@ -57,8 +71,9 @@ namespace MacWinDiskBridge.Setup
             try
             {
                 Directory.CreateDirectory(Folder);
-                byte[] payload = Payload();
+                byte[] payload = Payload("app.exe"), cli = Payload("mwdb.exe");
                 Put(Program, payload);
+                Put(Cli, cli);
                 if (!RunsAsUninstaller) Put(Uninstaller, File.ReadAllBytes(Self));
                 Shortcut.Create(StartLink, Program, Folder, "Mac (HFS+, APFS)");
                 if (desktopLink) Shortcut.Create(DesktopLink, Program, Folder, "Mac (HFS+, APFS)");
@@ -73,7 +88,7 @@ namespace MacWinDiskBridge.Setup
                     k.SetValue("URLInfoAbout", Url);
                     k.SetValue("UninstallString", "\"" + Uninstaller + "\" /uninstall");
                     k.SetValue("QuietUninstallString", "\"" + Uninstaller + "\" /uninstall /quiet");
-                    k.SetValue("EstimatedSize", (int)((payload.Length + new FileInfo(Uninstaller).Length) / 1024), RegistryValueKind.DWord);
+                    k.SetValue("EstimatedSize", (int)((payload.Length + cli.Length + new FileInfo(Uninstaller).Length) / 1024), RegistryValueKind.DWord);
                     k.SetValue("NoModify", 1, RegistryValueKind.DWord);
                     k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
                 }
@@ -103,10 +118,14 @@ namespace MacWinDiskBridge.Setup
             {
                 Delete(Program);
                 Delete(Program + ".new");
+                Delete(Cli);
+                Delete(Cli + ".new");
                 Delete(Uninstaller + ".new");
                 if (!RunsAsUninstaller) Delete(Uninstaller);
             }
             Root.DeleteSubKeyTree(UninstallKey, false);
+            try { Limits.GeriAl(Ayarlar.Al("webclient", "")); }
+            catch (Exception) { }       // no reason to keep the program installed
             if (RunsAsUninstaller) return true;
             if (Directory.Exists(Folder) && !Directory.EnumerateFileSystemEntries(Folder).Any()) Directory.Delete(Folder);
             return false;
@@ -132,14 +151,14 @@ namespace MacWinDiskBridge.Setup
 
         void ThrowIfRunning()
         {
-            if (!File.Exists(Program)) return;
-            try { using (File.Open(Program, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } }
-            catch (IOException) { throw new InUseException(); }
+            foreach (string file in new[] { Program, Cli }.Where(File.Exists))
+                try { using (File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } }
+                catch (IOException) { throw new InUseException(); }
         }
 
-        static byte[] Payload()
+        static byte[] Payload(string name)
         {
-            using (var s = typeof(Installer).Assembly.GetManifestResourceStream("app.exe"))
+            using (var s = typeof(Installer).Assembly.GetManifestResourceStream(name))
             using (var m = new MemoryStream())
             {
                 s.CopyTo(m);

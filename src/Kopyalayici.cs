@@ -12,7 +12,10 @@ namespace MacWinDiskBridge
 {
     public class Sonuc
     {
-        public long Dosya, Klasor, Bayt, Ayni, Dogrulanan;
+        public long Dosya, Klasor, Bayt, Ayni, Dogrulanan, EkDosya;
+        /// <summary>Kopyalanan ama Mac'e özgü ek bilgisi geride kalan öğeler.</summary>
+        public readonly List<KeyValuePair<string, string>> EkKayip =
+            new List<KeyValuePair<string, string>>();
         public readonly List<KeyValuePair<string, string>> Atlanan =
             new List<KeyValuePair<string, string>>();
         public readonly List<KeyValuePair<string, string>> Hatalar =
@@ -39,6 +42,8 @@ namespace MacWinDiskBridge
         public readonly Sonuc Sonuc = new Sonuc();
         /// <summary>Her dosyayı yazdıktan sonra hedeften geri okuyup SHA-256 ile karşılaştırır.</summary>
         public bool Dogrula;
+        /// <summary>Kaynak çatalını ve öznitelikleri "._ad" dosyasında saklar; kapalıyken yalnızca listelenir.</summary>
+        public bool EkBilgi;
 
         public Kopyalayici(Birim birim, CancellationToken iptal, Action<string> ilerleme)
         {
@@ -97,7 +102,7 @@ namespace MacWinDiskBridge
             {
                 iptal.ThrowIfCancellationRequested();
                 if (!o.Klasor) { if (!o.Sembolik) t += o.Boyut; continue; }
-                if (atalar.Count > 200 || !atalar.Add(o.Cnid)) continue;
+                if (atalar.Count > EnDerin || !atalar.Add(o.Cnid)) continue;
                 try { t += Hesapla(birim.Listele(o.Cnid), atalar); }
                 catch (DiskAyrildiHatasi) { throw; }
                 catch (DiskHatasi) { }
@@ -138,19 +143,99 @@ namespace MacWinDiskBridge
             }
         }
 
+        /// <summary>Bundan derin klasörlere girilmez; bozuk bir disk sonsuz iç içe klasör gösterebilir.</summary>
+        internal const int EnDerin = 200;
+        internal const string CokDerin = "klasör 200 basamaktan derin; içindekiler alınmadı";
+
+        /// <summary>Öğenin klasor\ad kopyasında bulunmayan Mac bilgileri; eksik yoksa null. Yanındaki "._ad" dosyası aynı
+        /// bilgileri taşıyorsa kayıp yoktur. icerik: dosyanın bütün içeriği kaynak dalındaymış, kopyası boş.</summary>
+        internal static string EkKaybi(Birim b, Oge o, string klasor, string ad, out bool icerik)
+        {
+            icerik = false;
+            try
+            {
+                var l = b.EkVeriler(o);
+                if (l.Count > 0 && AppleDouble.Ayni(Path.Combine(klasor, "._" + ad), l)) l = Buyukler(l);
+                return l.Count == 0 ? null : EkMetni(o, l, out icerik);
+            }
+            catch (DiskAyrildiHatasi) { throw; }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception e) { return e.Message; }           // bozuk ek bilgi, dosyanın kopyalanmasını durdurmaz
+        }
+
+        /// <summary>"._" dosyasına sığmayanlar.</summary>
+        static List<EkVeri> Buyukler(List<EkVeri> l) { return l.Where(x => x.Ad != EkVeri.Kaynak && x.Veri.Boyut > AppleDouble.EnBuyukOz).ToList(); }
+
+        static string EkMetni(Oge o, List<EkVeri> kalan, out bool icerik)
+        {
+            icerik = !o.Klasor && o.Boyut == 0 && kalan.Any(x => x.Ad == EkVeri.Kaynak);
+            return string.Join(", ", kalan.Select(x => x.Ad)) + (icerik ? " (" + Dil.C("dosyanın bütün içeriği kaynak dalında; kopyası boş") + ")" : "");
+        }
+
         void Atla(string yol, string neden)
         {
             Sonuc.Atlanan.Add(new KeyValuePair<string, string>(yol, neden));
         }
 
+        void EkBilgiKopyala(Oge o, string hedef, string ad, string yol)
+        {
+            string tam = Path.Combine(hedef, "._" + ad), gecici = Path.Combine(hedef, "~dk-" + Guid.NewGuid().ToString("N") + ".yarim");
+            bool icerik;
+            if (!EkBilgi)
+            {
+                string kayip = EkKaybi(birim, o, hedef, ad, out icerik);
+                if (kayip != null) Sonuc.EkKayip.Add(new KeyValuePair<string, string>(yol, kayip));
+                return;
+            }
+            try
+            {
+                var l = birim.EkVeriler(o);
+                var buyuk = Buyukler(l);
+                bool dolu = false;
+                if (l.Count > buyuk.Count)
+                {
+                    AppleDouble.Kaydet(gecici, l);
+                    if (!File.Exists(tam) && !Directory.Exists(tam))
+                    {
+                        File.Move(gecici, tam);
+                        Sonuc.EkDosya++;
+                    }
+                    else        // önceki kopyadan kalan aynı dosya olabilir; başkasınınsa üzerine yazılmaz
+                    {
+                        dolu = !AyniDosya(gecici, tam);
+                        File.Delete(gecici);
+                    }
+                }
+                var kalan = dolu ? l : buyuk;
+                if (kalan.Count > 0)
+                    Sonuc.EkKayip.Add(new KeyValuePair<string, string>(yol, EkMetni(o, kalan, out icerik)
+                        + (dolu ? " (" + Dil.C("{0} adında başka bir dosya var", "._" + ad) + ")" : "")));
+            }
+            catch (DiskAyrildiHatasi) { throw; }
+            catch (Exception e)         // dosyanın kendisi kopyalandı; yalnızca eki eksik
+            {
+                try { File.Delete(gecici); } catch (Exception) { }
+                Sonuc.EkKayip.Add(new KeyValuePair<string, string>(yol, e.Message));
+            }
+        }
+
+        static bool AyniDosya(string a, string b)
+        {
+            if (!File.Exists(b) || new FileInfo(a).Length != new FileInfo(b).Length) return false;
+            using (var h = SHA256.Create())
+            using (var x = File.OpenRead(a))
+            using (var y = File.OpenRead(b)) return h.ComputeHash(x).SequenceEqual(h.ComputeHash(y));
+        }
+
         void KlasorKopyala(Oge o, string hedef, string yol, HashSet<uint> atalar,
             HashSet<string> kullanilan)
         {
-            if (atalar.Count > 200 || atalar.Contains(o.Cnid))
+            if (atalar.Contains(o.Cnid))
             {
                 Atla(yol, "kendi içine dönen klasör bağı");
                 return;
             }
+            if (atalar.Count > EnDerin) throw new DiskHatasi(CokDerin);
             string ad = GuvenliAd(o.Ad), tam = Path.Combine(hedef, ad);
             bool engel = File.Exists(tam) || Directory.Exists(tam)
                 && (File.GetAttributes(tam) & FileAttributes.ReparsePoint) != 0;
@@ -162,6 +247,7 @@ namespace MacWinDiskBridge
             kullanilan.Add(ad);
             Directory.CreateDirectory(tam);
             Sonuc.Klasor++;
+            EkBilgiKopyala(o, hedef, ad, yol);
             atalar.Add(o.Cnid);
             try { Grup(birim.Listele(o.Cnid), tam, yol, atalar); }
             finally { atalar.Remove(o.Cnid); }
@@ -182,22 +268,10 @@ namespace MacWinDiskBridge
             Sonuc.Dogrulanan++;
         }
 
-        void DosyaKopyala(Oge o, string hedef, string yol, HashSet<string> kullanilan)
+        /// <summary>Dosyayı aynı klasörde geçici adla yazar, istenirse doğrular, tarihini ayarlar; yerine koymak çağıranın işidir.
+        /// Hata veya iptalde geçici dosya kalmaz.</summary>
+        internal void GeciciyeYaz(Oge o, string hedef, string yol, Action<string> yerineKoy)
         {
-            string ad = GuvenliAd(o.Ad), tam = Path.Combine(hedef, ad);
-            if (!kullanilan.Contains(ad) && o.Degisme != null)
-            {
-                var f = new FileInfo(tam);
-                if (f.Exists && f.Length == o.Boyut
-                    && Math.Abs((f.LastWriteTimeUtc - o.Degisme.Value).TotalSeconds) <= 2)
-                {
-                    kullanilan.Add(ad);
-                    Sonuc.Ayni++;
-                    return;
-                }
-            }
-            ad = BosAd(hedef, ad, kullanilan);
-            tam = Path.Combine(hedef, ad);
             string gecici = Path.Combine(hedef, "~dk-" + Guid.NewGuid().ToString("N") + ".yarim");
             long yazilan = 0;
             ilerleme(yol);
@@ -226,7 +300,7 @@ namespace MacWinDiskBridge
                 if (yazilan != o.Boyut) throw new DiskHatasi("Dosya eksik okundu.");
                 if (ozet != null) GeriOku(gecici, ozet);
                 if (o.Degisme != null) File.SetLastWriteTimeUtc(gecici, o.Degisme.Value);
-                File.Move(gecici, tam);     // var olan dosyayı ezmez
+                yerineKoy(gecici);
             }
             catch
             {
@@ -234,8 +308,29 @@ namespace MacWinDiskBridge
                 try { File.Delete(gecici); } catch (Exception) { }
                 throw;
             }
+        }
+
+        void DosyaKopyala(Oge o, string hedef, string yol, HashSet<string> kullanilan)
+        {
+            string ad = GuvenliAd(o.Ad), tam = Path.Combine(hedef, ad);
+            if (!kullanilan.Contains(ad) && o.Degisme != null)
+            {
+                var f = new FileInfo(tam);
+                if (f.Exists && f.Length == o.Boyut
+                    && Math.Abs((f.LastWriteTimeUtc - o.Degisme.Value).TotalSeconds) <= 2)
+                {
+                    kullanilan.Add(ad);
+                    Sonuc.Ayni++;
+                    EkBilgiKopyala(o, hedef, ad, yol);
+                    return;
+                }
+            }
+            ad = BosAd(hedef, ad, kullanilan);
+            tam = Path.Combine(hedef, ad);
+            GeciciyeYaz(o, hedef, yol, g => File.Move(g, tam));     // var olan dosyayı ezmez
             kullanilan.Add(ad);
             Sonuc.Dosya++;
+            EkBilgiKopyala(o, hedef, ad, yol);
         }
     }
 }

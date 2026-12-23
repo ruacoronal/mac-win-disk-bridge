@@ -47,6 +47,7 @@ namespace MacWinDiskBridge
         readonly object saatKilidi = new object();
         DateTime ilkYazma = DateTime.MaxValue;
         readonly HashSet<string> kilitler = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly HashSet<string> bosDosyalar = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // henüz diske inmemiş; kilitler ile korunur
         int etkin;
         volatile bool kapali;
 
@@ -63,6 +64,9 @@ namespace MacWinDiskBridge
 
         public string Unc { get { return @"\\localhost@" + port + @"\" + anahtar + @"\" + ad; } }
 
+        /// <summary>Testler, Windows'un kapı ayırdığı bilgisayarı bununla kurar.</summary>
+        public static Action<HttpListener, int> DinleKancasi;
+
         public DavSunucu(Birim b, Func<HfsYazici> yazici)
         {
             this.b = b;
@@ -71,15 +75,20 @@ namespace MacWinDiskBridge
             ad = new string(b.Ad.Where(c => char.IsLetterOrDigit(c) || c == ' ' || c == '-' || c == '_')
                 .Take(40).ToArray()).Trim();
             if (ad == "") ad = "Mac";
-            var r = new byte[20];
+            var r = new byte[2 * 101];
             using (var g = RandomNumberGenerator.Create()) g.GetBytes(r);
             anahtar = BitConverter.ToString(r, 0, 16).Replace("-", "").ToLowerInvariant();
             for (int i = 0; ; i++)
             {
-                port = 49152 + (r[16] << 8 | r[17]) % 16000 + i;
+                // Her denemede bambaşka bir kapı: Windows (Hyper-V, WSL) ardışık yüzlerce kapıyı kendine ayırabilir.
+                port = 49152 + (r[100 + i * 2] << 8 | r[101 + i * 2]) % 16000;
                 dinleyici = new HttpListener { IgnoreWriteExceptions = true };
                 dinleyici.Prefixes.Add("http://localhost:" + port + "/");
-                try { dinleyici.Start(); break; }
+                try
+                {
+                    if (DinleKancasi != null) DinleKancasi(dinleyici, port); else dinleyici.Start();
+                    break;
+                }
                 catch (HttpListenerException)
                 {
                     if (i == 50) throw new DiskHatasi("Sürücü bağlantısı başlatılamadı.");
@@ -116,8 +125,39 @@ namespace MacWinDiskBridge
             ZamanlaBitir();
         }
 
-        // --- yazmaları toplu kesinleştirme ---
+        // --- yazmaları kesinleştirme ---
 
+        /// <summary>"Tamam" demeden önce değişikliği diske işler. Gezgin bir dosyayı taşırken bu yanıtı alınca asıl
+        /// dosyayı siler. Aynı anda gelen istekler tek grupta yazılır: Bitir birim kilidini alır ve bekleyenlerin
+        /// hepsini işler, sıradaki istek boş grup bulup hemen döner. Yazma bu arada durduysa hata verir.</summary>
+        void Kesinlestir(HfsYazici y)
+        {
+            Degisim++;
+            List<string> l;
+            lock (kilitler) l = bosDosyalar.ToList();
+            y.Bitir();
+            lock (kilitler) bosDosyalar.ExceptWith(l);
+        }
+
+        /// <summary>Windows her yeni dosyayı önce boş gönderir, içeriği ardından gelir. Boşunu da hemen kesinleştirmek
+        /// küçük dosyaların süresini iki katına çıkarır; bu yüzden içeriğiyle birlikte, içerik gelmezse dosya
+        /// kapanınca (UNLOCK) veya bir iki saniye içinde zamanlayıcıyla işlenir.</summary>
+        void BosDosyaOldu(string[] p)
+        {
+            lock (kilitler) bosDosyalar.Add(Adres(p));
+            YazmaOldu();
+        }
+
+        void KilidiAc(HttpListenerResponse s, string[] p)
+        {
+            KilitKaldir(p);
+            bool bekliyor;
+            lock (kilitler) bekliyor = bosDosyalar.Contains(Adres(p));
+            if (bekliyor) Kesinlestir(Yazan());
+            s.StatusCode = 204;
+        }
+
+        /// <summary>Kaybı veri kaybı olmayan küçük değişiklikler (tarih, silme, henüz boş dosya) toplu işlenir.</summary>
         void YazmaOldu()
         {
             Degisim++;
@@ -135,6 +175,7 @@ namespace MacWinDiskBridge
             var y = yazici();
             if (y == null || y.Kapali) return;
             try { y.Bitir(); }
+            catch (YazmaKapaliHatasi) { }           // bu arada kapatıldı; kapatan bekleyenleri işledi
             catch (DiskHatasi e) { HataBildir(e.Message); }
         }
 
@@ -144,12 +185,27 @@ namespace MacWinDiskBridge
             if (h != null) h(m);
         }
 
+        /// <summary>İçeriği olan bir dosya eklenemedi. Gezgin bunu her zaman göstermez ve taşımada asıl dosyayı silmiş
+        /// olabilir; bu yüzden içerik bu bilgisayarda saklanır ve yeri iletide yazar.</summary>
+        public event Action<string> Yuklenemedi;
+
+        void YuklenemediBildir(string dosya, GelenGovde g, string neden)
+        {
+            if (g == null) return;
+            string yol = g.Sakla(dosya);
+            var h = Yuklenemedi;
+            if (h != null) h(yol != null ? Dil.C("{0}: {1} Dosyanın kopyası burada saklandı: {2}", dosya, neden, yol)
+                : Dil.C("{0}: {1} Dosyanın kopyası saklanamadı.", dosya, neden));
+        }
+
         // --- istek karşılama ---
 
         void Karsila(HttpListenerContext c)
         {
             var q = c.Request;
             var s = c.Response;
+            string dosya = null;
+            GelenGovde g = null;
             try
             {
                 if (!q.IsLocal) throw new DurumHatasi(403);
@@ -173,31 +229,40 @@ namespace MacWinDiskBridge
                 if (p[0] != anahtar || !string.Equals(p[1], ad, StringComparison.OrdinalIgnoreCase))
                     throw new DurumHatasi(404);
                 p = p.Skip(2).ToArray();
+                if (q.HttpMethod == "PUT" && p.Length > 0 && q.ContentLength64 != 0)
+                {
+                    dosya = p[p.Length - 1];
+                    g = new GelenGovde(q.InputStream, q.ContentLength64);
+                }
                 switch (q.HttpMethod)
                 {
                     case "PROPFIND": Listele(q, s, p); break;
                     case "GET": case "HEAD": Gonder(q, s, p); break;
-                    case "PUT": Al(q, s, p); break;
+                    case "PUT": Al(q, s, p, g); break;
                     case "MKCOL": KlasorAc(s, p); break;
                     case "DELETE": Sil(s, p); break;
                     case "MOVE": Tasi(q, s, p); break;
                     case "PROPPATCH": OzellikYaz(q, s, p); break;
                     case "LOCK": Kilitle(q, s, p); break;
-                    case "UNLOCK": KilitKaldir(p); s.StatusCode = 204; break;
+                    case "UNLOCK": KilidiAc(s, p); break;
                     default: throw new DurumHatasi(405);
                 }
             }
-            catch (DurumHatasi e) { Kodla(s, e.Kod); }
+            // Yanıt, dosya saklandıktan sonra gider: Windows ret yanıtını alınca kendi kopyasını atar.
+            catch (DurumHatasi e) { Kodla(s, e.Kod); YuklenemediBildir(dosya, g, Dil.C("Bu ad veya klasör kullanılamıyor.")); }
+            catch (YazmaKapaliHatasi e) { Kodla(s, 403); YuklenemediBildir(dosya, g, e.Message); }
             catch (YazmaDurduHatasi e)
             {
                 Kodla(s, 500);
+                YuklenemediBildir(dosya, g, e.Message);
                 HataBildir(e.Message);
             }
-            catch (YerYokHatasi) { Kodla(s, 507); }
-            catch (DiskHatasi) { Kodla(s, 403); }
-            catch (Exception) { Kodla(s, 500); }
+            catch (YerYokHatasi e) { Kodla(s, 507); YuklenemediBildir(dosya, g, e.Message); }
+            catch (DiskHatasi e) { Kodla(s, 403); YuklenemediBildir(dosya, g, e.Message); }
+            catch (Exception e) { Kodla(s, 500); YuklenemediBildir(dosya, g, e.Message); }
             finally
             {
+                if (g != null) g.Dispose();
                 try { s.Close(); } catch (Exception) { }
             }
         }
@@ -288,7 +353,7 @@ namespace MacWinDiskBridge
         HfsYazici Yazan()
         {
             var y = yazici();
-            if (y == null || y.Kapali) throw new DurumHatasi(403);
+            if (y == null || y.Kapali) throw new YazmaKapaliHatasi();
             return y;
         }
 
@@ -378,22 +443,20 @@ namespace MacWinDiskBridge
 
         // --- yazma ---
 
-        void Al(HttpListenerRequest q, HttpListenerResponse s, string[] p)
+        void Al(HttpListenerRequest q, HttpListenerResponse s, string[] p, GelenGovde g)
         {
             var y = Yazan();
             uint ust = UstKlasor(p);
             var eski = Bul(p, p.Length);
             if (eski != null && eski.O.Klasor) throw new DurumHatasi(405);
-            if (q.ContentLength64 >= 0) Koy(y, ust, p, eski, q.InputStream, q.ContentLength64);
-            else        // boyu bildirilmeyen gövde önce geçici dosyaya alınır
-                using (var f = new FileStream(Path.GetTempFileName(), FileMode.Open, FileAccess.ReadWrite,
-                    FileShare.None, 1 << 16, FileOptions.DeleteOnClose))
-                {
-                    q.InputStream.CopyTo(f);
-                    f.Position = 0;
-                    Koy(y, ust, p, eski, f, f.Length);
-                }
-            YazmaOldu();
+            if (g == null) Koy(y, ust, p, eski, Stream.Null, 0);
+            else if (q.ContentLength64 > 0) Koy(y, ust, p, eski, g, q.ContentLength64);
+            else        // boyu bildirilmeyen gövde önce bilgisayara alınır
+            {
+                var f = g.Hepsi();
+                Koy(y, ust, p, eski, f, f.Length);
+            }
+            if (g == null && eski == null) BosDosyaOldu(p); else Kesinlestir(y);
             s.StatusCode = eski == null ? 201 : 204;
         }
 
@@ -410,7 +473,7 @@ namespace MacWinDiskBridge
             uint ust = UstKlasor(p);
             if (Bul(p, p.Length) != null) throw new DurumHatasi(405);
             y.KlasorAc(ust, p[p.Length - 1]);
-            YazmaOldu();
+            Kesinlestir(y);
             s.StatusCode = 201;
         }
 
@@ -441,12 +504,10 @@ namespace MacWinDiskBridge
             if (var_ != null && !ayni)
             {
                 if (q.Headers["Overwrite"] == "F" || var_.O.Klasor || o.Klasor) throw new DurumHatasi(412);
-                y.SilmeyiDenetle(var_.O, CancellationToken.None);
-                y.Sil(var_.O, CancellationToken.None, () => { });
             }
-            y.Tasi(o, ust, hp[hp.Length - 1]);
+            y.Tasi(o, ust, hp[hp.Length - 1], ayni || var_ == null ? null : var_.O);
             KilitKaldir(p);
-            YazmaOldu();
+            Kesinlestir(y);
             s.StatusCode = var_ == null || ayni ? 201 : 204;
         }
 
@@ -497,7 +558,7 @@ namespace MacWinDiskBridge
             if (h == null)
             {
                 Koy(y, ust, p, null, Stream.Null, 0);
-                YazmaOldu();
+                BosDosyaOldu(p);
             }
             lock (kilitler) kilitler.Add(Adres(p));
             string kilit = "opaquelocktoken:" + Guid.NewGuid();
@@ -512,8 +573,6 @@ namespace MacWinDiskBridge
     /// <summary>Sürücü harfi işlemleri ve Windows WebClient hizmeti.</summary>
     public static class SurucuHarfi
     {
-        const string HizmetAyari = @"SYSTEM\CurrentControlSet\Services\WebClient\Parameters";
-
         [DllImport("user32")] static extern IntPtr GetShellWindow();
         [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint no);
         [DllImport("kernel32", SetLastError = true)]
@@ -705,14 +764,7 @@ namespace MacWinDiskBridge
 
         // --- WebClient hizmeti ---
 
-        static long Ayar(string ad)
-        {
-            using (var k = Registry.LocalMachine.OpenSubKey(HizmetAyari))
-            {
-                object d = k == null ? null : k.GetValue(ad);
-                return d is int ? (uint)(int)d : 0;
-            }
-        }
+        static readonly WebClientSinir sinir = new WebClientSinir();
 
         /// <summary>
         /// Windows'un 50 MB dosya ve yaklaşık 1000 öğelik klasör sınırını sürücü bağlıyken 4 GB'a çıkarır.
@@ -722,12 +774,9 @@ namespace MacWinDiskBridge
         public static void SinirGenislet(List<Baglanti> l)
         {
             if (!YoneticiMi() || l.Any(b => b.Dav)) return;
-            long boy = Ayar("FileSizeLimitInBytes"), nitelik = Ayar("FileAttributesLimitInBytes");
-            if (boy == 0xFFFFFFFF && nitelik >= 20000000) return;
             try
             {
-                if (Ayarlar.Al("webclient", "") == "") Ayarlar.Yaz("webclient", boy + "," + nitelik);
-                SinirYaz(0xFFFFFFFF, 100000000);
+                if (!sinir.Genislet()) return;
                 using (var h = new ServiceController("WebClient"))
                     if (h.Status == ServiceControllerStatus.Running)
                     {
@@ -741,27 +790,12 @@ namespace MacWinDiskBridge
         /// <summary>Windows'un eski sınırını yerine koyar; çalışan hizmet bunu sonraki başlangıcında okur.</summary>
         public static void SinirGeriAl()
         {
-            var p = Ayarlar.Al("webclient", "").Split(',');
-            long boy, nitelik;
-            if (p.Length != 2 || !YoneticiMi() || !long.TryParse(p[0], out boy) || !long.TryParse(p[1], out nitelik)) return;
+            if (!YoneticiMi()) return;
             try
             {
-                SinirYaz(boy, nitelik);
-                Ayarlar.Yaz("webclient", "");
+                if (sinir.GeriAl(Ayarlar.Al("webclient", "")) && Ayarlar.Al("webclient", "") != "") Ayarlar.Yaz("webclient", "");
             }
             catch (Exception) { }       // kayıt durur, sonraki açılışta yeniden denenir
-        }
-
-        static void SinirYaz(long boy, long nitelik)
-        {
-            using (var k = Registry.LocalMachine.OpenSubKey(HizmetAyari, true))
-            {
-                if (k == null) return;
-                foreach (var x in new[] { new KeyValuePair<string, long>("FileSizeLimitInBytes", boy),
-                    new KeyValuePair<string, long>("FileAttributesLimitInBytes", nitelik) })
-                    if (x.Value == 0) k.DeleteValue(x.Key, false);      // önceden yoktu
-                    else k.SetValue(x.Key, unchecked((int)x.Value), RegistryValueKind.DWord);
-            }
         }
 
         public static void HizmetiBaslat()

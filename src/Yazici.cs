@@ -41,6 +41,12 @@ namespace MacWinDiskBridge
         public YazmaDurduHatasi(string m) : base(m) { }
     }
 
+    /// <summary>Yazma daha önce kapatılmış: bu iş yapılamaz, ama yeni bir bozulma yoktur.</summary>
+    public class YazmaKapaliHatasi : YazmaDurduHatasi
+    {
+        public YazmaKapaliHatasi() : base("Yazma kapalı.") { }
+    }
+
     /// <summary>Mac adları: ayrık harf biçimi ve büyük/küçük harf duyarsız sıralama.</summary>
     static class MacAdi
     {
@@ -246,10 +252,14 @@ namespace MacWinDiskBridge
 
         public static long BaslikSektoru(Kaynak k, long bas) { return (bas + 1024) / k.Sektor * k.Sektor; }
 
-        static byte[] AraBaslik(Kaynak k, long bas, byte[] eski)    // "düzgün çıkarıldı" işareti kalkmış
+        /// <summary>Yazma sürerken diskte duran başlık: "düzgün çıkarıldı" (8) kalkmış, "tutarsız" (11) konmuş.
+        /// 0.6.1 ve öncesi 11'i koymazdı; o kayıtlar da tamamlanabilmelidir.</summary>
+        static byte[] AraBaslik(Kaynak k, long bas, byte[] eski, bool onceki = false)
         {
             var a = (byte[])eski.Clone();
-            a[(int)(bas + 1024 - BaslikSektoru(k, bas)) + 6] &= 0xFE;
+            int i = (int)(bas + 1024 - BaslikSektoru(k, bas)) + 6;
+            a[i] &= 0xFE;
+            if (!onceki) a[i] |= 0x08;
             return a;
         }
 
@@ -275,8 +285,9 @@ namespace MacWinDiskBridge
         }
 
         /// <summary>Yarım kalan işlemi tamamlar. Diskteki her sektör ya eski ya yeni içerikte
-        /// değilse dokunmaz. Birim açılmadan önce çağrılır. İşlem tamamlandıysa true.</summary>
-        public static bool Tamamla(Kaynak k, long bas, long boyut)
+        /// değilse dokunmaz, kaydı kenara koyar ve "kenara"yı çağırır. Birim açılmadan önce çağrılır.
+        /// İşlem tamamlandıysa true.</summary>
+        public static bool Tamamla(Kaynak k, long bas, long boyut, Action kenara = null)
         {
             var bekleyen = Bekleyen(Kimlik(k, bas));
             if (bekleyen.Count == 0) return false;
@@ -286,15 +297,19 @@ namespace MacWinDiskBridge
             {
                 foreach (var x in bekleyen)
                 {
-                    bool uygun = x.Value.Count(d => d.Konum == BaslikSektoru(k, bas)) == 1;
+                    // 0.6.1, bölüm dışına taşan bir sektörü de kaydedebiliyordu; öyle bir kayıt hiçbir zaman tamamlanamaz.
+                    bool uygun = x.Value.Count(d => d.Konum == BaslikSektoru(k, bas)) == 1
+                        && x.Value.All(d => d.Konum >= bas && d.Konum <= bas + boyut - d.Yeni.Length);
                     foreach (var d in x.Value)
                     {
                         if (!uygun) break;
                         var simdi = k.DisktenOku(d.Konum, d.Yeni.Length);
-                        var ara = d.Konum == BaslikSektoru(k, bas) ? AraBaslik(k, bas, d.Eski) : d.Eski;
+                        bool baslik = d.Konum == BaslikSektoru(k, bas);
+                        var ara = baslik ? AraBaslik(k, bas, d.Eski) : d.Eski;
+                        var ara061 = baslik ? AraBaslik(k, bas, d.Eski, true) : d.Eski;
                         for (int i = 0; i < simdi.Length && uygun; i += k.Sektor)
                             uygun = Ayni(simdi, d.Eski, i, k.Sektor) || Ayni(simdi, d.Yeni, i, k.Sektor)
-                                || Ayni(simdi, ara, i, k.Sektor);
+                                || Ayni(simdi, ara, i, k.Sektor) || Ayni(simdi, ara061, i, k.Sektor);
                     }
                     if (uygun)
                     {
@@ -302,8 +317,11 @@ namespace MacWinDiskBridge
                         File.Delete(x.Key);
                         yapildi = true;
                     }
-                    else        // disk bu arada başka yerde değişmiş; eski kayıt uygulanamaz
+                    else        // disk bu arada başka yerde değişmiş veya kayıt uygulanamaz; silinmez, kenara konur
+                    {
                         File.Move(x.Key, x.Key + ".eski");
+                        if (kenara != null) kenara();
+                    }
                 }
             }
             finally { k.YazmayiKapat(); }
@@ -334,7 +352,13 @@ namespace MacWinDiskBridge
         long yedekBaslik;               // birim başına göre konum
         bool ozelDegisti;
 
+        /// <summary>Eklenen dosyaların içeriğini diskten geri okuyup SHA-256 ile karşılaştırır.</summary>
+        public bool Dogrula;
+        public long Dogrulanan { get; private set; }
+
         public bool Kapali { get; private set; }
+        /// <summary>Diske işlenen değişiklik gruplarının sayısı.</summary>
+        public int Islem { get; private set; }
         public HfsPlus Birim { get { return b; } }
         public long KullanilabilirBayt { get { return Math.Max(0, bos - ayrilanPay) * b.BlokBoyu; } }
 
@@ -352,13 +376,21 @@ namespace MacWinDiskBridge
             if (KurtarmaKaydi.Bekleyen(KurtarmaKaydi.Kimlik(y.k, b.Bas)).Count > 0)
                 throw new DiskHatasi("Bu diskte yarım kalmış bir işlem var. Diski yeniden açın.");
             if (b.BolumBoyu < b.Boyut) throw new DiskHatasi("Birim bölüme sığmıyor (bozuk birim).");
+            if (b.GunlukBekliyor)       // yazma açılınca bellekteki günlük katmanı silinir; önceden reddedilir
+                throw new DiskHatasi("Diskte tamamlanmamış günlük kaydı var." + MacOneri);
             y.k.YazmayaAc(b.Bas, b.BolumBoyu);
             try
             {
                 lock (b.Kilit)
                 {
+                    // Disk açıldıktan sonra değişmiş veya yerine başkası takılmış olabilir.
+                    if (!b.Ham(1024, 512).SequenceEqual(b.SonBaslik))
+                        throw new DiskHatasi("Diskin içeriği program dışında değişmiş. Diski yeniden açın.");
                     b.Yukle();
                     y.OnKosullar();
+                    // Yedek başlık tek başına yazılamıyorsa dizin büyüyünce kesinleştirme yarıda kalırdı.
+                    if (!y.k.SektoruYazilabilir(b.Bas + y.yedekBaslik))
+                        throw new DiskHatasi("Bölüm sektör sınırına hizalı değil; yazma desteklenmiyor.");
                     y.Hazirla(iptal, ilerleme);
                 }
                 return y;
@@ -394,12 +426,14 @@ namespace MacWinDiskBridge
 
         byte[] Baslik() { return b.Ham(1024, 512); }
 
+        const string MacOneri = " Diski Mac'e takıp Disk İzlencesi'nde İlk Yardım'ı çalıştırın, " +
+            "güvenli çıkarın ve yeniden deneyin.";
+
         void OnKosullar()
         {
             var h = Baslik();
             uint a = Coz.U32(h, BasAttr);
-            const string mac = " Diski Mac'e takıp Disk İzlencesi'nde İlk Yardım'ı çalıştırın, " +
-                "güvenli çıkarın ve yeniden deneyin.";
+            const string mac = MacOneri;
             if ((a & 1 << 15) != 0 || (a & 1 << 7) != 0) throw new DiskHatasi("Disk yazmaya karşı kilitli.");
             if ((a & 1 << 8) == 0 || (a & 1 << 11) != 0)
                 throw new DiskHatasi("Disk Mac'ten düzgün çıkarılmamış." + mac);
@@ -547,11 +581,13 @@ namespace MacWinDiskBridge
 
         void BitirIc()
         {
-            if (Kapali) throw new YazmaDurduHatasi("Yazma kapalı.");
+            if (Kapali) throw new YazmaKapaliHatasi();
             if (k.KatmanSayisi == 0) return;
             string kayit = null;
             try
             {
+                // EskileriDenetle yetmez: önbellek boşaldıysa "eski" içerik de değişmiş diskten okunur ve hep tutar.
+                BaslikDenetle(true);
                 long bosalanBlok = bosalan.Sum(p => (long)p.Adet);
                 Bas32(BasBos, (uint)(bos + bosalanBlok + rezerve));
                 Bas32(BasSurum, 0x444B7072);        // "DKpr": son yazan program
@@ -560,10 +596,13 @@ namespace MacWinDiskBridge
                 Bas32(BasSayac, Bas32(BasSayac) + 1);
                 if (ozelDegisti) b.HamYaz(yedekBaslik, Baslik());
                 var l = k.KatmanAl(BaslikSektoru);
+                k.EskileriDenetle(l);
                 k.Bosalt();                         // dosya içerikleri kesinleşsin
                 kayit = KurtarmaKaydi.Yaz(KurtarmaKaydi.Kimlik(k, b.Bas), l);
                 KurtarmaKaydi.Uygula(k, b.Bas, l);
                 k.KatmanSil();
+                b.SonBaslik = Baslik();
+                Islem++;
                 foreach (var p in bosalan) Bit(harita, p, false);
                 bos += bosalanBlok;
                 bosalan.Clear();
@@ -581,10 +620,33 @@ namespace MacWinDiskBridge
 
         long BaslikSektoru { get { return KurtarmaKaydi.BaslikSektoru(k, b.Bas); } }
 
+        readonly System.Diagnostics.Stopwatch sonBakis = System.Diagnostics.Stopwatch.StartNew();   // uykudaki süreyi de sayar
+
+        /// <summary>Uykuda veya çıkarılıp takılınca disk başka yerde kullanılmış olabilir. Son bakıştan bu yana ara
+        /// verildiyse diskteki başlık bildiğimiz mi diye bakar; değilse hiçbir şey yazmadan yazmayı kapatır.</summary>
+        void BaslikDenetle(bool hemen = false)
+        {
+            if (!hemen && sonBakis.ElapsedMilliseconds < 500) return;
+            string neden = "Diskin içeriği program dışında değişmiş. Diski yeniden açın.";
+            try
+            {
+                var h = k.DisktenOku(BaslikSektoru, k.Sektor);
+                if (Coz.Kes(h, (int)(b.Bas + 1024 - BaslikSektoru), 512).SequenceEqual(b.SonBaslik)) neden = null;
+            }
+            catch (DiskAyrildiHatasi) { throw; }
+            catch (DiskHatasi e) { neden = e.Message; }
+            if (neden != null)
+            {
+                Kapat();
+                throw new YazmaDurduHatasi(neden);
+            }
+            sonBakis.Restart();
+        }
+
         /// <summary>Dizin değişikliğini yapar; hata olursa tüm bekleyen grubu geri alır.</summary>
         void Dizinde(Action f)
         {
-            if (Kapali) throw new YazmaDurduHatasi("Yazma kapalı.");
+            if (Kapali) throw new YazmaKapaliHatasi();
             try { f(); }
             catch (Exception e)
             {
@@ -696,6 +758,7 @@ namespace MacWinDiskBridge
 
         CatalOkuyucu Buyut(int baslikOfs, uint cnid, int dugumBoyu)
         {
+            BaslikDenetle(true);        // aşağıda boş bloklar kesinleştirme beklenmeden sıfırlanır
             var h = Baslik();
             var c = Catal.Oku(h, baslikOfs);
             long toplam = c.Parcalar.Sum(p => (long)p.Adet);
@@ -885,7 +948,8 @@ namespace MacWinDiskBridge
             List<Parca> l = null;
             lock (b.Kilit)
             {
-                if (Kapali) throw new YazmaDurduHatasi("Yazma kapalı.");
+                if (Kapali) throw new YazmaKapaliHatasi();
+                BaslikDenetle();
                 Degisecek(ust, ad, degistir);
                 long blok = (boyut + b.BlokBoyu - 1) / b.BlokBoyu;
                 if (blok > bos - ayrilanPay) throw new YerYokHatasi();
@@ -898,7 +962,7 @@ namespace MacWinDiskBridge
                 Monitor.Enter(b.Kilit);
                 try
                 {
-                    if (Kapali) throw new YazmaDurduHatasi("Yazma kapalı.");
+                    if (Kapali) throw new YazmaKapaliHatasi();
                     eski = Degisecek(ust, ad, degistir);
                 }
                 catch
@@ -907,9 +971,12 @@ namespace MacWinDiskBridge
                     throw;
                 }
             }
-            catch
+            catch (Exception e)
             {
-                lock (b.Kilit) if (!Kapali) Dizinde(() => AyirmayiGeriAl(l));
+                lock (b.Kilit)
+                    if (!Kapali) Dizinde(() => AyirmayiGeriAl(l));
+                    else if (!(e is YazmaDurduHatasi || e is DiskAyrildiHatasi || e is OperationCanceledException))
+                        throw new YazmaKapaliHatasi();      // içerik yazılırken kapatıldı
                 throw;
             }
             try
@@ -1025,6 +1092,40 @@ namespace MacWinDiskBridge
 
         void IcerikYaz(Stream s, long boyut, List<Parca> l, CancellationToken iptal, Action<int> ilerleme)
         {
+            using (var h = Dogrula ? SHA256.Create() : null)
+            {
+                IcerikYaz(s, boyut, l, h, iptal, ilerleme);
+                if (h == null) return;
+                h.TransformFinalBlock(new byte[0], 0, 0);
+                k.Bosalt();
+                GeriOku(boyut, l, h.Hash, iptal);
+            }
+        }
+
+        void GeriOku(long boyut, List<Parca> l, byte[] beklenen, CancellationToken iptal)
+        {
+            using (var h = SHA256.Create())
+            {
+                long kalan = boyut;
+                foreach (var p in l)
+                    for (long i = 0, yer = p.Adet * b.BlokBoyu; i < yer && kalan > 0; )
+                    {
+                        iptal.ThrowIfCancellationRequested();
+                        var t = k.DisktenOku(b.Bas + p.Bas * b.BlokBoyu + i, (int)Math.Min(Math.Max(1 << 20, b.BlokBoyu), yer - i));
+                        int al = (int)Math.Min(t.Length, kalan);
+                        h.TransformBlock(t, 0, al, null, 0);
+                        i += t.Length;
+                        kalan -= al;
+                    }
+                h.TransformFinalBlock(new byte[0], 0, 0);
+                if (!h.Hash.SequenceEqual(beklenen))
+                    throw new DiskHatasi("Kopya doğrulanamadı: Mac diskinden geri okunan içerik farklı.");
+            }
+            Dogrulanan++;
+        }
+
+        void IcerikYaz(Stream s, long boyut, List<Parca> l, HashAlgorithm h, CancellationToken iptal, Action<int> ilerleme)
+        {
             var t = new byte[Math.Max(1 << 20, b.BlokBoyu)];
             long kalan = boyut;
             foreach (var p in l)
@@ -1036,8 +1137,16 @@ namespace MacWinDiskBridge
                     int al = (int)Math.Min(Math.Min(t.Length, yer), kalan), n = 0, r;
                     while (n < al && (r = s.Read(t, n, al - n)) > 0) n += r;
                     if (n < al) throw new IOException("Dosya okunurken kısaldı.");
+                    if (h != null) h.TransformBlock(t, 0, al, null, 0);
                     int dolgu = (int)((al + b.BlokBoyu - 1) / b.BlokBoyu * b.BlokBoyu);
                     Array.Clear(t, al, dolgu - al);
+                    if (Kapali) throw new YazmaKapaliHatasi();
+                    if (sonBakis.ElapsedMilliseconds >= 500)
+                        lock (b.Kilit)
+                        {
+                            if (Kapali) throw new YazmaKapaliHatasi();
+                            BaslikDenetle();
+                        }
                     k.Yaz(konum, t, dolgu);
                     konum += dolgu;
                     yer -= dolgu;
@@ -1064,9 +1173,12 @@ namespace MacWinDiskBridge
         public void YenidenAdlandir(Oge o, string yeni) { Tasi(o, o.Ust, yeni); }
 
         /// <summary>Öğeyi başka klasöre ve/veya ada taşır; içerik yerinde kalır.</summary>
-        public void Tasi(Oge o, uint yeniUst, string yeni) { lock (b.Kilit) TasiIc(o, yeniUst, yeni); }
+        public void Tasi(Oge o, uint yeniUst, string yeni) { Tasi(o, yeniUst, yeni, null); }
 
-        void TasiIc(Oge o, uint yeniUst, string yeni)
+        /// <summary>"yerine" verilirse o dosya, taşımayla aynı işlemde silinir: ya ikisi de olur ya hiçbiri.</summary>
+        public void Tasi(Oge o, uint yeniUst, string yeni, Oge yerine) { lock (b.Kilit) TasiIc(o, yeniUst, yeni, yerine); }
+
+        void TasiIc(Oge o, uint yeniUst, string yeni, Oge yerine)
         {
             string neden = Engel(o);
             if (neden != null) throw new DiskHatasi("Yeniden adlandırılamaz: " + neden + ".");
@@ -1077,13 +1189,18 @@ namespace MacWinDiskBridge
             if (kayit == null || Coz.U32(b.katalog.Govde(kayit), 8) != o.Cnid)
                 throw new DiskHatasi("Öğe diskte bulunamadı.");
             var var_ = b.katalog.Bul(yeniA);
-            if (var_ != null && Coz.U32(b.katalog.Govde(var_), 8) != o.Cnid)
+            if (var_ != null && Coz.U32(b.katalog.Govde(var_), 8) != o.Cnid
+                && (yerine == null || Coz.U32(b.katalog.Govde(var_), 8) != yerine.Cnid))
                 throw new DiskHatasi("Bu adda bir öğe zaten var.");
+            if (yerine != null && (yerine.Klasor || o.Klasor || yerine.Cnid == o.Cnid))
+                throw new DiskHatasi("Bu adda bir öğe zaten var.");
+            var silinecek = yerine == null ? null : Silinebilir(yerine);
             int kat = 0;
             for (uint c = yeniUst; o.Klasor && c != HfsPlus.Kok; c = Coz.U32(KlasorKaydi(c), 2))
                 if (c == o.Cnid || ++kat > 1000) throw new DiskHatasi("Klasör kendi içine taşınamaz.");
             Dizinde(() =>
             {
+                if (silinecek != null) KaydiSil(silinecek);
                 var g = b.katalog.Govde(kayit);
                 Yaz.U32(g, 20, Zaman(DateTime.UtcNow));
                 b.katalog.Sil(eskiA);
@@ -1132,25 +1249,33 @@ namespace MacWinDiskBridge
                     iptal.ThrowIfCancellationRequested();
                     Sil(x, iptal, silindi);
                 }
-            var a = Anahtar(o.Ust, o.HamAd);
-            var kayit = b.katalog.Bul(a);
+            var simdi = Silinebilir(o);
+            Dizinde(() => KaydiSil(simdi));
+            silindi();
+            if (Bekleyen > 8192) Bitir();
+        }
+
+        /// <summary>Öğenin diskteki bugünkü kaydı; silinemiyorsa hiçbir şeyi değiştirmeden hata verir.</summary>
+        Oge Silinebilir(Oge o)
+        {
+            var kayit = b.katalog.Bul(Anahtar(o.Ust, o.HamAd));
             if (kayit == null) throw new DiskHatasi("Öğe diskte bulunamadı.");
             var simdi = b.KayitCoz(kayit);
             if (simdi.Cnid != o.Cnid || simdi.Klasor != o.Klasor || Engel(simdi) != null)
                 throw new DiskHatasi("Öğe diskte değişmiş.");
             if (b.OkunuyorMu(o.Cnid)) throw new DiskHatasi("Dosya şu anda kullanılıyor.");
-            Dizinde(() =>
-            {
-                if (o.Klasor && b.HamListele(o.Cnid).Any()) throw new DiskHatasi("Klasör boş değil.");
-                b.katalog.Sil(a);
-                var bagA = Anahtar(o.Cnid, "");
-                if (b.katalog.Bul(bagA) != null) b.katalog.Sil(bagA);
-                if (!o.Klasor) IcerikBosalt(simdi, true);
-                OznitelikSil(o.Cnid, null);
-                KlasorSay(o.Ust, -1, o.Klasor ? -1 : 0);
-            });
-            silindi();
-            if (Bekleyen > 8192) Bitir();
+            return simdi;
+        }
+
+        void KaydiSil(Oge o)
+        {
+            if (o.Klasor && b.HamListele(o.Cnid).Any()) throw new DiskHatasi("Klasör boş değil.");
+            b.katalog.Sil(Anahtar(o.Ust, o.HamAd));
+            var bagA = Anahtar(o.Cnid, "");
+            if (b.katalog.Bul(bagA) != null) b.katalog.Sil(bagA);
+            if (!o.Klasor) IcerikBosalt(o, true);
+            OznitelikSil(o.Cnid, null);
+            KlasorSay(o.Ust, -1, o.Klasor ? -1 : 0);
         }
     }
 
@@ -1164,12 +1289,15 @@ namespace MacWinDiskBridge
         readonly CancellationToken iptal;
         readonly Action<string> ilerleme;
         long grupDosya, grupBayt, grupKlasor;
+        int grupIslem;          // gruba son ekleme yapıldığında y.Islem
         DateTime grupBasi = DateTime.UtcNow;
+        readonly bool dogrula;
         public readonly Sonuc Sonuc = new Sonuc();
 
-        public MacaKopyalayici(HfsYazici y, CancellationToken iptal, Action<string> ilerleme)
+        public MacaKopyalayici(HfsYazici y, CancellationToken iptal, Action<string> ilerleme, bool dogrula = false)
         {
             this.y = y;
+            this.dogrula = dogrula;
             this.iptal = iptal;
             this.ilerleme = ilerleme ?? (x => { });
         }
@@ -1195,6 +1323,13 @@ namespace MacWinDiskBridge
 
         public void Kopyala(IEnumerable<string> yollar, uint hedef)
         {
+            y.Dogrula = dogrula;
+            try { KopyalaIc(yollar, hedef); }
+            finally { y.Dogrula = false; }
+        }
+
+        void KopyalaIc(IEnumerable<string> yollar, uint hedef)
+        {
             try
             {
                 Grup(yollar.Select(Kopyalayici.UzunYol), hedef, "");
@@ -1202,16 +1337,22 @@ namespace MacWinDiskBridge
             }
             catch (OperationCanceledException)
             {
-                GrubuBitir();       // tamamlanan dosyalar kalsın
+                try { GrubuBitir(); }       // tamamlanan dosyalar kalsın
+                catch (YazmaDurduHatasi) { GrubuDus(); throw; }
                 throw;
             }
-            catch (YazmaDurduHatasi)
-            {
-                Sonuc.Dosya -= grupDosya;
-                Sonuc.Klasor -= grupKlasor;
-                Sonuc.Bayt -= grupBayt;
-                throw;
-            }
+            catch (YazmaDurduHatasi) { GrubuDus(); throw; }
+            catch (DiskAyrildiHatasi) { GrubuDus(); throw; }
+        }
+
+        /// <summary>Diske inmemiş son grup özette sayılmaz. Yazmayı kapatan (uyku) grubu önce işlediyse sayılır.</summary>
+        void GrubuDus()
+        {
+            if (y.Islem > grupIslem) return;
+            Sonuc.Dosya -= grupDosya;
+            Sonuc.Dogrulanan = Math.Min(Sonuc.Dogrulanan, Sonuc.Dosya);
+            Sonuc.Klasor -= grupKlasor;
+            Sonuc.Bayt -= grupBayt;
         }
 
         void GrubuBitir()
@@ -1231,6 +1372,7 @@ namespace MacWinDiskBridge
                 {
                     if (Directory.Exists(yol)) KlasorEkle(new DirectoryInfo(yol), hedef, goster);
                     else DosyaEkle(new FileInfo(yol), hedef, goster);
+                    grupIslem = y.Islem;
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (YazmaDurduHatasi) { throw; }
@@ -1295,7 +1437,7 @@ namespace MacWinDiskBridge
                 }
                 ad = BosAd(hedef, ad);
             }
-            long yazilan = 0;
+            long yazilan = 0, onceki = y.Dogrulanan;
             try
             {
                 using (var s = new FileStream(f.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16))
@@ -1312,6 +1454,7 @@ namespace MacWinDiskBridge
                 throw;
             }
             Sonuc.Dosya++;
+            Sonuc.Dogrulanan += y.Dogrulanan - onceki;
             grupDosya++;
             grupBayt += yazilan;
         }
